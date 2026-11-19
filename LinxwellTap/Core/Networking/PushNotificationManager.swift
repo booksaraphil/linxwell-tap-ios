@@ -49,7 +49,7 @@ final class PushNotificationManager: NSObject {
             try await api.send(
                 APIRoutes.Push.token,
                 method: .post,
-                body: PushTokenRequest(token: token, platform: "ios")
+                body: PushTokenRequest(pushToken: token, platform: "ios")
             )
             hasRegisteredWithBackend = true
         } catch {
@@ -65,7 +65,7 @@ final class PushNotificationManager: NSObject {
             try await api.send(
                 APIRoutes.Push.token,
                 method: .delete,
-                body: PushTokenRequest(token: token, platform: "ios")
+                body: PushTokenRequest(pushToken: token, platform: "ios")
             )
             hasRegisteredWithBackend = false
             KeychainManager.delete(KeychainManager.pushTokenKey)
@@ -85,7 +85,8 @@ final class PushNotificationManager: NSObject {
 
 // MARK: - Types
 
+/// Matches RN `use-push-notifications.ts` body: `{ pushToken, platform }`.
 private struct PushTokenRequest: Encodable {
-    let token: String
+    let pushToken: String
     let platform: String
 }

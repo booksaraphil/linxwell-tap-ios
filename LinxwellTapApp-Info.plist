@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>APIBaseURL</key>
+	<string>https://linxwell.app</string>
+	<key>ClerkPublishableKey</key>
+	<string>pk_live_Y2xlcmsubGlueHdlbGwuYXBwJA</string>
+	<key>SupabaseAnonKey</key>
+	<string>eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRiZmloaGVkZ2RieXZ3enlucnhqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTc1ODk5OTEsImV4cCI6MjA3MzE2NTk5MX0.6x_xzBZLjBnLhcvDe0NeOrn3Mt8XJcQVWaf_b7_J1CU</string>
+	<key>SupabaseURL</key>
+	<string>https://tbfihhedgdbyvwzynrxj.supabase.co</string>
+	<key>TapWebURL</key>
+	<string></string>
+</dict>
+</plist>

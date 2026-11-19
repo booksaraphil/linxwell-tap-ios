@@ -47,7 +47,7 @@ enum GuestSessionManager {
 
         let (data, response) = try await URLSession.shared.data(for: request)
 
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? "(no body)"
             throw GuestError.createFailed(body)
         }
@@ -71,14 +71,14 @@ enum GuestSessionManager {
 
         let (data, response) = try await URLSession.shared.data(for: request)
 
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw GuestError.sessionFetchFailed
         }
 
         return try JSONDecoder().decode(GuestSessionData.self, from: data)
     }
 
-    /// Update guest workspace draft state.
+    /// Update guest workspace draft state. Body mirrors RN: `{ ...update, _token }`.
     static func updateSession(token: String, update: GuestSessionUpdate) async throws {
         let url = URL(string: "\(Configuration.apiBaseURL)\(APIRoutes.Guest.session)")!
 
@@ -88,11 +88,14 @@ enum GuestSessionManager {
         request.setValue("mobile", forHTTPHeaderField: "x-client-type")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 15
-        request.httpBody = try JSONEncoder().encode(update)
+
+        var body = update
+        body.token = token
+        request.httpBody = try JSONEncoder().encode(body)
 
         let (_, response) = try await URLSession.shared.data(for: request)
 
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw GuestError.sessionUpdateFailed
         }
     }
@@ -110,7 +113,7 @@ enum GuestSessionManager {
 
         let (data, response) = try await URLSession.shared.data(for: request)
 
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw GuestError.claimFailed
         }
 
@@ -123,11 +126,11 @@ enum GuestSessionManager {
 
 struct GuestSessionData: Decodable {
     let id: String
-    let draftExperience: [String: AnyCodable]?
-    let draftBranding: [String: AnyCodable]?
+    let draftExperience: JSONValue?
+    let draftBranding: JSONValue?
     let step: String?
-    let createdAt: String
-    let expiresAt: String
+    let createdAt: String?
+    let expiresAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -140,14 +143,16 @@ struct GuestSessionData: Decodable {
 }
 
 struct GuestSessionUpdate: Encodable {
-    var draftExperience: [String: AnyCodable]?
-    var draftBranding: [String: AnyCodable]?
+    var draftExperience: JSONValue?
+    var draftBranding: JSONValue?
     var step: String?
+    var token: String?
 
     enum CodingKeys: String, CodingKey {
         case draftExperience = "draft_experience"
         case draftBranding = "draft_branding"
         case step
+        case token = "_token"
     }
 }
 
@@ -177,35 +182,6 @@ enum GuestError: LocalizedError {
         case .sessionFetchFailed: return "Failed to fetch guest session"
         case .sessionUpdateFailed: return "Failed to update guest session"
         case .claimFailed: return "Failed to claim guest workspace"
-        }
-    }
-}
-
-/// Type-erased Codable wrapper for dynamic JSON dictionaries.
-struct AnyCodable: Codable {
-    let value: Any
-
-    init(_ value: Any) { self.value = value }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let string = try? container.decode(String.self) { value = string }
-        else if let int = try? container.decode(Int.self) { value = int }
-        else if let double = try? container.decode(Double.self) { value = double }
-        else if let bool = try? container.decode(Bool.self) { value = bool }
-        else if container.decodeNil() { value = NSNull() }
-        else { value = String(describing: try container.decode([String: AnyCodable].self)) }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch value {
-        case let string as String: try container.encode(string)
-        case let int as Int: try container.encode(int)
-        case let double as Double: try container.encode(double)
-        case let bool as Bool: try container.encode(bool)
-        case is NSNull: try container.encodeNil()
-        default: try container.encodeNil()
         }
     }
 }

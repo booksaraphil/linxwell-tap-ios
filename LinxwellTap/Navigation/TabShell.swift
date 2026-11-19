@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// Main tab navigator — 5 tabs matching the React Native app.
+/// Main tab navigator — 5 tabs matching the React Native app,
+/// plus the root-level scanner / device-pair / preview modals.
 struct TabShell: View {
-    @State private var selectedTab: Tab = .feedback
+    @State private var router = AppRouter()
+    @Environment(SessionStore.self) private var session
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: $router.selectedTab) {
             ForEach(Tab.allCases) { tab in
                 tab.rootView
                     .tabItem {
@@ -15,6 +17,17 @@ struct TabShell: View {
             }
         }
         .tint(Theme.brandBlue)
+        .environment(router)
+        .fullScreenCover(isPresented: $router.isScannerPresented) {
+            QRScannerView()
+        }
+        .sheet(isPresented: $router.isDevicePairPresented) {
+            DevicePairView()
+        }
+        .sheet(isPresented: $router.isPreviewPresented) {
+            PagePreviewView()
+        }
+        .onChange(of: session.generation) { _, _ in router.reset() }
     }
 }
 
@@ -31,15 +44,14 @@ enum Tab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .feedback: "Feedback"
-        case .services: "Services"
-        case .loyalty: "Loyalty"
-        case .shop: "Shop"
-        case .profile: "Profile"
+        case .feedback: t("mobile.drawerNav.tapFeedback")
+        case .services: t("mobile.drawerNav.services")
+        case .loyalty: t("mobile.drawerNav.tapLoyalty")
+        case .shop: t("mobile.drawerNav.tapShop")
+        case .profile: t("mobile.drawerNav.tapAccount")
         }
     }
 
-    /// SF Symbol names — replace with custom icons later if needed.
     var systemImage: String {
         switch self {
         case .feedback: "bubble.left.and.text.bubble.right"

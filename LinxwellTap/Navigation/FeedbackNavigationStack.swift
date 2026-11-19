@@ -2,8 +2,11 @@ import SwiftUI
 
 /// Feedback tab navigation — list → detail, insights.
 struct FeedbackNavigationStack: View {
+    @Environment(AppRouter.self) private var router
+
     var body: some View {
-        NavigationStack {
+        @Bindable var router = router
+        NavigationStack(path: $router.feedbackPath) {
             FeedbackListView()
                 .navigationDestination(for: FeedbackRoute.self) { route in
                     switch route {

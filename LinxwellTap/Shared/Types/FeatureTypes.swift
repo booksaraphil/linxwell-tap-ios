@@ -61,6 +61,9 @@ enum FeatureKey: String, Codable, Hashable {
 
 // MARK: - API response
 
+/// Decoded with `.convertFromSnakeCase` — camelCase properties match
+/// `subscription_status`, `is_trialing`, `has_subscription`.
+/// Unknown feature keys / tiers are dropped rather than failing the decode.
 struct TenantFeaturesResponse: Decodable {
     let features: [FeatureKey]
     let tier: SubscriptionTier?
@@ -70,9 +73,16 @@ struct TenantFeaturesResponse: Decodable {
     let hasSubscription: Bool
 
     enum CodingKeys: String, CodingKey {
-        case features, tier, addons
-        case subscriptionStatus = "subscription_status"
-        case isTrialing = "is_trialing"
-        case hasSubscription = "has_subscription"
+        case features, tier, addons, subscriptionStatus, isTrialing, hasSubscription
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        features = (try c.decodeIfPresent([String].self, forKey: .features) ?? []).compactMap(FeatureKey.init(rawValue:))
+        tier = (try? c.decodeIfPresent(String.self, forKey: .tier)).flatMap { $0 }.flatMap(SubscriptionTier.init(rawValue:))
+        subscriptionStatus = (try? c.decodeIfPresent(String.self, forKey: .subscriptionStatus)).flatMap { $0 }.flatMap(SubscriptionStatus.init(rawValue:))
+        addons = try c.decodeIfPresent([String].self, forKey: .addons) ?? []
+        isTrialing = try c.decodeIfPresent(Bool.self, forKey: .isTrialing) ?? false
+        hasSubscription = try c.decodeIfPresent(Bool.self, forKey: .hasSubscription) ?? false
     }
 }

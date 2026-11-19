@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Profile tab navigation — home dashboard with many nested screens.
+/// Profile tab navigation — profile root with nested settings screens.
 struct ProfileNavigationStack: View {
+    @Environment(AppRouter.self) private var router
+
     var body: some View {
-        NavigationStack {
-            ProfileHomeView()
+        @Bindable var router = router
+        NavigationStack(path: $router.profilePath) {
+            TapProfileView()
                 .navigationDestination(for: ProfileRoute.self) { route in
                     switch route {
-                    case .profile:
-                        ProfileEditView()
                     case .design:
                         DesignEditorView()
                     case .devices:
@@ -21,10 +22,12 @@ struct ProfileNavigationStack: View {
                         ExperienceLinksView()
                     case .locations:
                         LocationsView()
+                    case .addLocation:
+                        AddLocationView()
                     case .reviews:
                         ReviewsListView()
-                    case .reviewDetail(let id):
-                        ReviewDetailView(reviewId: id)
+                    case .reviewDetail(let review):
+                        ReviewDetailView(review: review)
                     case .reviewInbox:
                         ReviewInboxView()
                     case .settings:
@@ -44,15 +47,15 @@ struct ProfileNavigationStack: View {
 }
 
 enum ProfileRoute: Hashable {
-    case profile
     case design
     case devices
     case deviceDetail(publicId: String)
     case experiences
     case experienceLinks
     case locations
+    case addLocation
     case reviews
-    case reviewDetail(id: String)
+    case reviewDetail(ReviewItem)
     case reviewInbox
     case settings
     case deleteAccount

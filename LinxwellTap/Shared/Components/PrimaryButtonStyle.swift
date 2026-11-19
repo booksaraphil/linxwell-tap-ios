@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Brand-coloured full-width button style.
 struct PrimaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
         configuration.label
             .font(.app(16, weight: .semibold))
             .frame(maxWidth: .infinity)

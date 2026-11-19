@@ -1,0 +1,265 @@
+import Foundation
+import Observation
+
+// MARK: - Models (ports use-page-config.ts)
+
+struct PageConfigAction: Codable, Identifiable, Hashable {
+    var id: String
+    var actionType: String
+    var label: String
+    var url: String?
+    var sortOrder: Int
+    var isEnabled: Bool
+    var icon: String?
+    var metadata: JSONValue?
+}
+
+struct PageConfigBranding: Codable, Hashable {
+    var name: String?
+    var logoUrl: String?
+    var coverUrl: String?
+    var brandColor: String?
+    var tagline: String?
+    var backgroundStyle: String?
+    var buttonTint: String?
+}
+
+struct PageConfigData: Codable {
+    var actions: [PageConfigAction]
+    var branding: PageConfigBranding?
+    var primaryActionId: String?
+    var settings: JSONValue?
+}
+
+struct MappedExperience: Codable {
+    var id: String
+    var name: String
+    var isActive: Bool?
+    var assignedDeviceCount: Int?
+    var brandColor: String?
+    var tagline: String?
+    var title: String?
+    var logoUrl: String?
+    var coverUrl: String?
+    var backgroundStyle: String?
+    var buttonTint: String?
+    var settings: JSONValue?
+    var actions: [PageConfigAction]?
+}
+
+struct PageConfigResponse: Codable {
+    var config: PageConfigData
+    var experience: MappedExperience
+}
+
+/// Action as sent on update (`id` omitted for new actions).
+struct PageConfigActionUpdate: Encodable {
+    var id: String?
+    var actionType: String
+    var label: String
+    var url: String?
+    var sortOrder: Int
+    var isEnabled: Bool
+    var metadata: JSONValue?
+
+    init(id: String?, actionType: String, label: String, url: String?, sortOrder: Int, isEnabled: Bool, metadata: JSONValue?) {
+        self.id = (id?.isEmpty ?? true) ? nil : id
+        self.actionType = actionType
+        self.label = label
+        self.url = url
+        self.sortOrder = sortOrder
+        self.isEnabled = isEnabled
+        self.metadata = metadata
+    }
+
+    init(_ action: PageConfigAction, metadata: JSONValue? = nil, isEnabled: Bool? = nil) {
+        id = action.id.isEmpty ? nil : action.id
+        actionType = action.actionType
+        label = action.label
+        url = action.url
+        sortOrder = action.sortOrder
+        self.isEnabled = isEnabled ?? action.isEnabled
+        self.metadata = metadata ?? action.metadata
+    }
+}
+
+/// Update payload — only non-nil fields are sent.
+struct PageConfigUpdate: Encodable {
+    var actions: [PageConfigActionUpdate]?
+    var name: String?
+    var brandColor: String?
+    var tagline: String?
+    var logoUrl: String?
+    var coverUrl: String?
+    var backgroundStyle: String?
+    var buttonTint: String?
+    var primaryActionId: String?
+    var settings: JSONValue?
+}
+
+/// Branding PUT body — nil optionals encode as `null` to clear the field.
+struct BrandingSave: Encodable {
+    var brandColor: String?
+    var tagline: String?
+    var title: String?
+    var logoUrl: String?
+    var coverUrl: String?
+    var backgroundStyle: String
+    var buttonTint: String
+
+    enum CodingKeys: String, CodingKey { case brandColor, tagline, title, logoUrl, coverUrl, backgroundStyle, buttonTint }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(brandColor, forKey: .brandColor)
+        try c.encode(tagline, forKey: .tagline)
+        try c.encode(title, forKey: .title)
+        try c.encode(logoUrl, forKey: .logoUrl)
+        try c.encode(coverUrl, forKey: .coverUrl)
+        try c.encode(backgroundStyle, forKey: .backgroundStyle)
+        try c.encode(buttonTint, forKey: .buttonTint)
+    }
+}
+
+// MARK: - Store
+
+/// Shared page-config state — replaces `usePageConfig` / `usePageConfigUpdate`.
+///
+/// Authenticated users read/write `/api/tap/page-config`; guests read/write
+/// their draft in the guest session. The payload is decoded without key
+/// conversion (`getRaw`) so action metadata keys are preserved verbatim.
+@Observable
+@MainActor
+final class PageConfigStore {
+    private(set) var response: PageConfigResponse?
+    private(set) var isLoading = false
+    private(set) var error: String?
+
+    var actions: [PageConfigAction] { response?.config.actions ?? [] }
+    var experience: MappedExperience? { response?.experience }
+
+    func action(ofType type: String) -> PageConfigAction? {
+        actions.first { $0.actionType == type }
+    }
+
+    func clear() {
+        response = nil
+        error = nil
+    }
+
+    func load(api: APIClient, session: SessionStore, force: Bool = false) async {
+        guard session.hasTenant || (session.isGuest && session.guestToken != nil) else {
+            clear()
+            return
+        }
+        if isLoading { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            if session.isGuest, let token = session.guestToken {
+                let guest = try await GuestSessionManager.getSession(token: token)
+                response = Self.map(guest)
+            } else {
+                response = try await api.getRaw("/api/tap/page-config")
+            }
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Sends an update, then refetches.
+    func update(_ payload: PageConfigUpdate, api: APIClient, session: SessionStore) async throws {
+        if session.isGuest, let token = session.guestToken {
+            var guestUpdate = GuestSessionUpdate()
+            var branding: [String: JSONValue] = [:]
+            if let v = payload.name { branding["businessName"] = .string(v) }
+            if let v = payload.brandColor { branding["brandColor"] = .string(v) }
+            if let v = payload.tagline { branding["tagline"] = .string(v) }
+            if let v = payload.logoUrl { branding["logoUrl"] = .string(v) }
+            if let v = payload.coverUrl { branding["coverUrl"] = .string(v) }
+            if let v = payload.backgroundStyle { branding["backgroundStyle"] = .string(v) }
+            if let v = payload.buttonTint { branding["buttonTint"] = .string(v) }
+            if !branding.isEmpty { guestUpdate.draftBranding = .object(branding) }
+            if let actions = payload.actions {
+                guestUpdate.draftExperience = .object(["actions": try .from(actions)])
+            }
+            try await GuestSessionManager.updateSession(token: token, update: guestUpdate)
+        } else {
+            try await api.send("/api/tap/page-config", method: .put, body: payload)
+        }
+        await load(api: api, session: session, force: true)
+    }
+
+    /// Saves landing-page branding (use-tap-branding.ts). Unlike `update`, empty
+    /// optional fields are sent as explicit `null` so they can be cleared.
+    func saveBranding(_ branding: BrandingSave, api: APIClient, session: SessionStore) async throws {
+        if session.isGuest, let token = session.guestToken {
+            let draft: JSONValue = [
+                "brandColor": .optional(branding.brandColor), "tagline": .optional(branding.tagline),
+                "title": .optional(branding.title), "logoUrl": .optional(branding.logoUrl),
+                "coverUrl": .optional(branding.coverUrl), "backgroundStyle": .string(branding.backgroundStyle),
+                "buttonTint": .string(branding.buttonTint),
+            ]
+            try await GuestSessionManager.updateSession(token: token, update: GuestSessionUpdate(draftBranding: draft))
+        } else {
+            try await api.send("/api/tap/page-config", method: .put, body: branding)
+        }
+        await load(api: api, session: session, force: true)
+    }
+
+    /// All actions except `types`, unchanged — the base for "replace these actions" saves.
+    /// The server treats the `actions` array as the complete set, so omitted actions are removed.
+    func actionUpdates(excluding types: Set<String>) -> [PageConfigActionUpdate] {
+        actions.filter { !types.contains($0.actionType) }.map { PageConfigActionUpdate($0) }
+    }
+
+    /// Replaces the metadata of the action of `type`, creating a disabled-then-enabled
+    /// action if it doesn't exist yet (mirrors RN `buildUpdatedActions`).
+    func updateActionMetadata(
+        type: String,
+        defaultLabel: String,
+        api: APIClient,
+        session: SessionStore,
+        transform: (JSONValue) -> JSONValue
+    ) async throws {
+        var base = actions
+        if !base.contains(where: { $0.actionType == type }) {
+            base.append(PageConfigAction(
+                id: "", actionType: type, label: defaultLabel, url: nil,
+                sortOrder: base.count, isEnabled: false, icon: nil, metadata: .object([:])
+            ))
+        }
+        let updated = base.map { action -> PageConfigActionUpdate in
+            guard action.actionType == type else { return PageConfigActionUpdate(action) }
+            return PageConfigActionUpdate(action, metadata: transform(action.metadata ?? .object([:])), isEnabled: true)
+        }
+        try await update(PageConfigUpdate(actions: updated), api: api, session: session)
+    }
+
+    private static func map(_ guest: GuestSessionData) -> PageConfigResponse {
+        let branding = guest.draftBranding ?? .object([:])
+        let actions: [PageConfigAction] = (try? guest.draftExperience?["actions"]?.decode(as: [PageConfigAction].self)) ?? []
+        let name = branding["businessName"]?.stringValue ?? "My Business"
+        func str(_ key: String) -> String? { branding[key]?.stringValue }
+        return PageConfigResponse(
+            config: PageConfigData(
+                actions: actions,
+                branding: PageConfigBranding(
+                    name: branding["businessName"]?.stringValue, logoUrl: str("logoUrl"), coverUrl: str("coverUrl"),
+                    brandColor: str("brandColor"), tagline: str("tagline"),
+                    backgroundStyle: str("backgroundStyle") ?? "default", buttonTint: str("buttonTint") ?? "auto"
+                ),
+                primaryActionId: nil, settings: nil
+            ),
+            experience: MappedExperience(
+                id: guest.id, name: name, isActive: true, assignedDeviceCount: 0,
+                brandColor: str("brandColor"), tagline: str("tagline"), title: str("title"),
+                logoUrl: str("logoUrl"), coverUrl: str("coverUrl"),
+                backgroundStyle: str("backgroundStyle") ?? "default", buttonTint: str("buttonTint") ?? "auto",
+                settings: nil, actions: actions
+            )
+        )
+    }
+}

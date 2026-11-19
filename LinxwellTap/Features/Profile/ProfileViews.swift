@@ -1,365 +1,403 @@
 import SwiftUI
 
-// MARK: - Dashboard types
+// MARK: - Profile root ((profile-stack)/profile.tsx)
 
-struct DashboardStats: Decodable {
-    let tapsToday: Int
-    let activeDevices: Int
-    let loyaltyMembers: Int
-    let pendingFeedback: Int
-}
-
-struct ActivityItem: Decodable, Identifiable {
-    let id: String
-    let type: String
-    let source: String
-    let deviceId: String
-    let timestamp: String
-}
-
-// MARK: - Profile home / dashboard
-
-struct ProfileHomeView: View {
+struct TapProfileView: View {
     @Environment(APIClient.self) private var api
-    @State private var stats: DashboardStats?
-    @State private var activity: [ActivityItem] = []
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                // Stats grid
-                if let stats {
-                    LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
-                        DashboardStatCard(title: "Taps Today", value: "\(stats.tapsToday)", icon: "hand.tap", color: Theme.brandBlue)
-                        DashboardStatCard(title: "Active Devices", value: "\(stats.activeDevices)", icon: "wave.3.right", color: .green)
-                        DashboardStatCard(title: "Loyalty Members", value: "\(stats.loyaltyMembers)", icon: "person.2", color: .purple)
-                        DashboardStatCard(title: "Pending Feedback", value: "\(stats.pendingFeedback)", icon: "bubble.left", color: .orange)
-                    }
-                } else {
-                    LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
-                        ForEach(0..<4, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Theme.backgroundSecondary)
-                                .frame(height: 100)
-                                .overlay(ProgressView())
-                        }
-                    }
-                }
-
-                // Recent activity
-                if !activity.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Recent Activity")
-                            .font(.appSubheadline)
-                            .padding(.horizontal, 4)
-
-                        ForEach(activity.prefix(5)) { item in
-                            HStack {
-                                Image(systemName: "hand.tap")
-                                    .foregroundStyle(Theme.brandBlue)
-                                    .frame(width: 24)
-                                VStack(alignment: .leading) {
-                                    Text(item.type.capitalized)
-                                        .font(.appBody)
-                                    Text(item.timestamp)
-                                        .font(.appSmall)
-                                        .foregroundStyle(Theme.textSecondary)
-                                }
-                                Spacer()
-                                Text(item.source)
-                                    .font(.appSmall)
-                                    .foregroundStyle(Theme.textSecondary)
-                            }
-                            .padding(12)
-                            .background(Theme.backgroundSecondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                    }
-                }
-            }
-            .padding(16)
-
-            // Navigation sections
-            List {
-                Section("Business") {
-                    NavigationLink(value: ProfileRoute.profile) {
-                        Label("Profile", systemImage: "person.circle")
-                    }
-                    NavigationLink(value: ProfileRoute.design) {
-                        Label("Design", systemImage: "paintbrush")
-                    }
-                    NavigationLink(value: ProfileRoute.locations) {
-                        Label("Locations", systemImage: "mappin.and.ellipse")
-                    }
-                    NavigationLink(value: ProfileRoute.experiences) {
-                        Label("Experiences", systemImage: "sparkles.rectangle.stack")
-                    }
-                }
-
-                Section("Hardware") {
-                    NavigationLink(value: ProfileRoute.devices) {
-                        Label("Devices", systemImage: "wave.3.right")
-                    }
-                    NavigationLink(value: ProfileRoute.wifi) {
-                        Label("Wi-Fi", systemImage: "wifi")
-                    }
-                }
-
-                Section("Reviews") {
-                    NavigationLink(value: ProfileRoute.reviews) {
-                        Label("All Reviews", systemImage: "star.bubble")
-                    }
-                    NavigationLink(value: ProfileRoute.reviewInbox) {
-                        Label("Inbox", systemImage: "tray")
-                    }
-                }
-
-                Section("Team") {
-                    NavigationLink(value: ProfileRoute.team) {
-                        Label("Team Members", systemImage: "person.3")
-                    }
-                }
-
-                Section {
-                    NavigationLink(value: ProfileRoute.support) {
-                        Label("Support", systemImage: "questionmark.circle")
-                    }
-                    NavigationLink(value: ProfileRoute.settings) {
-                        Label("Settings", systemImage: "gearshape")
-                    }
-                }
-            }
-            .listStyle(.insetGrouped)
-            .scrollDisabled(true)
-            .frame(height: 550) // Fixed height since scrolling is disabled
-        }
-        .navigationTitle("Profile")
-        .refreshable {
-            await loadStats()
-            await loadActivity()
-        }
-        .task {
-            async let s: () = loadStats()
-            async let a: () = loadActivity()
-            _ = await (s, a)
-        }
-    }
-
-    private func loadStats() async {
-        do {
-            stats = try await api.get(APIRoutes.Home.stats)
-        } catch {
-            print("Failed to load stats: \(error)")
-        }
-    }
-
-    private func loadActivity() async {
-        do {
-            let response: ActivityResponse = try await api.get(APIRoutes.Home.activity)
-            activity = response.activity
-        } catch {
-            print("Failed to load activity: \(error)")
-        }
-    }
-}
-
-private struct ActivityResponse: Decodable {
-    let activity: [ActivityItem]
-}
-
-private struct DashboardStatCard: View {
-    let title: String
-    let value: String
-    let icon: String
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(color)
-            Text(value)
-                .font(.app(28, weight: .bold))
-            Text(title)
-                .font(.appSmall)
-                .foregroundStyle(Theme.textSecondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Theme.backgroundSecondary)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-// MARK: - Placeholder views (to be fleshed out per-screen)
-
-struct ProfileEditView: View {
-    var body: some View {
-        Text("Edit Profile").navigationTitle("Profile")
-        // TODO: Business name, description, contact info
-    }
-}
-
-struct DesignEditorView: View {
-    var body: some View {
-        Text("Branding Editor").navigationTitle("Design")
-        // TODO: Colors, logo, cover, background style, button tint
-    }
-}
-
-struct DevicesListView: View {
-    var body: some View {
-        Text("Devices").navigationTitle("Devices")
-        // TODO: Device list from /api/devices
-    }
-}
-
-struct DeviceDetailView: View {
-    let publicId: String
-    var body: some View {
-        Text("Device: \(publicId)").navigationTitle("Device")
-        // TODO: Rename, view stats
-    }
-}
-
-struct ExperiencesListView: View {
-    var body: some View {
-        Text("Experiences").navigationTitle("Experiences")
-    }
-}
-
-struct ExperienceLinksView: View {
-    var body: some View {
-        Text("Experience Links").navigationTitle("Links")
-    }
-}
-
-struct LocationsView: View {
-    var body: some View {
-        Text("Locations").navigationTitle("Locations")
-        // TODO: Location list from /api/locations
-    }
-}
-
-struct ReviewsListView: View {
-    var body: some View {
-        Text("Reviews").navigationTitle("Reviews")
-        // TODO: Review list from /api/reviews
-    }
-}
-
-struct ReviewDetailView: View {
-    let reviewId: String
-    var body: some View {
-        Text("Review: \(reviewId)").navigationTitle("Review")
-    }
-}
-
-struct ReviewInboxView: View {
-    var body: some View {
-        Text("Review Inbox").navigationTitle("Inbox")
-    }
-}
-
-struct SettingsView: View {
     @Environment(SessionStore.self) private var session
+    @Environment(AuthManager.self) private var auth
+    @Environment(PushNotificationManager.self) private var push
+    @Environment(PageConfigStore.self) private var pageConfig
+    @Environment(AppRouter.self) private var router
+    @Environment(\.openURL) private var openURL
+
+    @State private var makeThingsRight = false
+    @State private var currentLocationName: String?
+    @State private var confirmSignOut = false
+    @State private var confirmDeleteLocation = false
+    @State private var confirmGuestReset = false
+    @State private var showSignIn = false
 
     var body: some View {
         List {
             Section {
-                NavigationLink(value: ProfileRoute.deleteAccount) {
-                    Label("Delete Account", systemImage: "trash")
-                        .foregroundStyle(.red)
+                profileRow("star", "tapMobile.profile.bookDemoTitle", "tapMobile.profile.bookDemoDesc") {
+                    open("mailto:hello@linxwell.co.uk?subject=Book%20a%20Demo")
+                }
+                profileRow("eye", "tapMobile.profile.previewLandingTitle", "tapMobile.profile.previewLandingDesc") {
+                    router.isPreviewPresented = true
                 }
             }
 
             Section {
-                Button("Sign Out") {
-                    // TODO: Clerk sign out + clear session
-                    session.clearSession()
-                    GuestSessionManager.clearToken()
+                NavigationLink(value: ProfileRoute.design) { linkLabel("paintpalette", "tapMobile.profile.customiseLandingTitle") }
+                NavigationLink(value: ProfileRoute.wifi) { linkLabel("wifi", "tapMobile.profile.offerWifiTitle") }
+                NavigationLink(value: ProfileRoute.reviews) { linkLabel("star", "tapMobile.profile.googleReviewTitle") }
+                NavigationLink(value: ProfileRoute.experienceLinks) { linkLabel("link", "tapMobile.profile.customLinksTitle") }
+                HStack {
+                    linkLabel("gamecontroller", "tapMobile.profile.gamesTitle")
+                    Spacer()
+                    comingSoonBadge
                 }
-                .foregroundStyle(.red)
+                .foregroundStyle(.secondary)
+                Toggle(isOn: Binding(get: { makeThingsRight }, set: { value in Task { await setMakeThingsRight(value) } })) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("tapMobile.profile.makeThingsRightTitle"))
+                            Text(t("tapMobile.profile.makeThingsRightDesc")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "bubble.left.and.exclamationmark.bubble.right") }
+                }
+            } header: {
+                Text(t("tapMobile.profile.sectionCustomerExperience"))
+            } footer: {
+                Text(t("tapMobile.profile.configureCustomersHint"))
+            }
+
+            Section(t("tapMobile.profile.sectionBusiness")) {
+                HStack {
+                    Label(currentLocationName ?? t("tapMobile.profile.myBusinessTitle"), systemImage: "storefront")
+                    Spacer()
+                    if !session.isGuest {
+                        Button { router.profilePath.append(.locations) } label: { Image(systemName: "plus.circle") }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(t("tapMobile.profile.addAnotherLocation"))
+                    }
+                }
+                NavigationLink(value: ProfileRoute.team) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(session.isGuest ? "Team" : t("tapMobile.profile.manageTeamTitle"))
+                            if session.isGuest {
+                                Text("Sign up to invite your team").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: { Image(systemName: "person.2") }
+                }
+                Button { router.selectedTab = .loyalty } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("tapMobile.profile.loyaltyCardTitle")).foregroundStyle(.primary)
+                            Text(t("tapMobile.profile.loyaltyCardSubtitle")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "gift") }
+                }
+            }
+
+            Section {
+                // iOS sets per-app language in Settings rather than an in-app picker.
+                Button { open(UIApplication.openSettingsURLString) } label: {
+                    LabeledContent {
+                        Text(Locale.current.localizedString(forIdentifier: Bundle.main.preferredLocalizations.first ?? "en") ?? "")
+                    } label: {
+                        Label("Language", systemImage: "globe")
+                    }
+                }
+                .foregroundStyle(.primary)
+            }
+
+            Section(t("tapMobile.profile.sectionGeneral")) {
+                HStack {
+                    linkLabel("bell", "tapMobile.profile.notificationsTitle")
+                    Spacer()
+                    comingSoonBadge
+                }
+                .foregroundStyle(.secondary)
+                NavigationLink(value: ProfileRoute.settings) { Label(t("mobile.drawerNav.settings"), systemImage: "gearshape") }
+                NavigationLink(value: ProfileRoute.support) { Label(t("mobile.drawerNav.support"), systemImage: "lifepreserver") }
+                Button { open("mailto:hello@linxwell.co.uk") } label: { linkLabel("envelope", "tapMobile.profile.contactUsTitle") }
+                    .foregroundStyle(.primary)
+                Button { open("mailto:support@linxwell.co.uk?subject=Bug%20Report") } label: { linkLabel("ladybug", "tapMobile.profile.reportBugTitle") }
+                    .foregroundStyle(.primary)
+            }
+
+            Section {
+                if session.isGuest {
+                    Button { showSignIn = true } label: {
+                        Label("Sign In", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                } else {
+                    Button { confirmSignOut = true } label: {
+                        Label(t("tapMobile.profile.logOutTitle"), systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                    .foregroundStyle(.primary)
+                    .disabled(auth.isSigningOut)
+                    Button(role: .destructive) { confirmDeleteLocation = true } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t("tapMobile.profile.deleteLocationTitle"))
+                                Text(t("tapMobile.profile.deleteLocationDesc")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "mappin.slash") }
+                    }
+                }
+                deleteEverythingButton
             }
         }
-        .navigationTitle("Settings")
-    }
-}
-
-struct DeleteAccountView: View {
-    @Environment(APIClient.self) private var api
-    @State private var confirmText = ""
-    @State private var isDeleting = false
-
-    var body: some View {
-        VStack(spacing: 24) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 48))
-                .foregroundStyle(.red)
-
-            Text("This action is permanent and cannot be undone.")
-                .font(.appBody)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-
-            TextField("Type DELETE MY ACCOUNT", text: $confirmText)
-                .textInputAutocapitalization(.characters)
-                .padding(12)
-                .background(Theme.backgroundSecondary)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-            Button("Delete My Account") {
-                Task { await deleteAccount() }
+        .navigationTitle(t("tapMobile.profile.headerTitle"))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                LocationSwitcherMenu {
+                    await pageConfig.load(api: api, session: session, force: true)
+                    await loadLocationName()
+                }
             }
-            .frame(maxWidth: .infinity)
-            .padding(14)
-            .background(confirmText == "DELETE MY ACCOUNT" ? .red : .gray)
-            .foregroundStyle(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .disabled(confirmText != "DELETE MY ACCOUNT" || isDeleting)
-
-            Spacer()
         }
-        .padding(24)
-        .navigationTitle("Delete Account")
+        .onChange(of: pageConfig.experience?.settings?["makeThingsRight"]?.boolValue, initial: true) { _, value in
+            makeThingsRight = value ?? false
+        }
+        .task(id: session.tenantId) { await loadLocationName() }
+        .confirmationDialog(t("tapMobile.profile.signOutTitle"), isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button(t("tapMobile.profile.signOutConfirm"), role: .destructive) {
+                Task { await auth.signOut(push: push, api: api) }
+            }
+            Button(t("tapMobile.profile.signOutCancel"), role: .cancel) {}
+        } message: { Text(t("tapMobile.profile.signOutMessage")) }
+        .confirmationDialog(t("tapMobile.profile.deleteLocationAlertTitle"), isPresented: $confirmDeleteLocation, titleVisibility: .visible) {
+            Button(t("tapMobile.profile.deleteLocationRequestDeletion"), role: .destructive) {
+                open("mailto:hello@linxwell.co.uk?subject=Delete%20Location%20Request&body=Please%20delete%20my%20location.%20Email%3A%20\(auth.email.queryEncoded)")
+            }
+            Button(t("tapMobile.profile.deleteLocationCancel"), role: .cancel) {}
+        } message: { Text(t("tapMobile.profile.deleteLocationAlertBody")) }
+        .confirmationDialog("Start over?", isPresented: $confirmGuestReset, titleVisibility: .visible) {
+            Button("Delete Everything", role: .destructive) { resetGuest() }
+        } message: {
+            Text("This removes your draft workspace from this device and returns you to the start.")
+        }
+        .sheet(isPresented: $showSignIn) { GuestSignInSheet() }
     }
 
-    private func deleteAccount() async {
-        isDeleting = true
+    /// Signed-in users go to the deletion-request screen; guests can wipe their local draft.
+    /// (The RN app's version of this button only signs out, despite its "delete everything" copy.)
+    @ViewBuilder
+    private var deleteEverythingButton: some View {
+        if session.isGuest {
+            Button(role: .destructive) { confirmGuestReset = true } label: {
+                Label("Delete account and all locations", systemImage: "exclamationmark.triangle")
+            }
+        } else {
+            NavigationLink(value: ProfileRoute.deleteAccount) {
+                Label("Delete account and all locations", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private var comingSoonBadge: some View {
+        Text(t("mobile.common.comingSoon"))
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+    }
+
+    private func linkLabel(_ icon: String, _ key: String) -> some View {
+        Label(t(key), systemImage: icon)
+    }
+
+    private func profileRow(_ icon: String, _ title: String, _ desc: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                IconTile(systemImage: icon, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t(title)).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                    Text(t(desc)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private func open(_ string: String) {
+        if let url = URL(string: string) { openURL(url) }
+    }
+
+    private func loadLocationName() async {
+        guard session.hasTenant else { currentLocationName = nil; return }
+        currentLocationName = (try? await api.fetchLocations())?.first(where: \.isCurrent)?.name
+    }
+
+    /// Saves `settings.makeThingsRight`, merging with existing settings; reverts on failure.
+    private func setMakeThingsRight(_ value: Bool) async {
+        makeThingsRight = value
+        var settings = pageConfig.experience?.settings?.objectValue ?? [:]
+        settings["makeThingsRight"] = .bool(value)
         do {
-            try await api.send(
-                APIRoutes.Account.delete,
-                method: .post,
-                body: DeleteConfirmation(confirmation: "DELETE MY ACCOUNT")
-            )
-            // TODO: Sign out and return to onboarding
+            try await pageConfig.update(PageConfigUpdate(settings: .object(settings)), api: api, session: session)
         } catch {
-            print("Failed to delete account: \(error)")
+            makeThingsRight = !value
         }
-        isDeleting = false
+    }
+
+    private func resetGuest() {
+        GuestSessionManager.clearToken()
+        GuestSessionManager.setOnboarded(false)
+        pageConfig.clear()
+        session.clearGuestSession()
     }
 }
 
-private struct DeleteConfirmation: Encodable {
-    let confirmation: String
-}
+/// Sign-in / sign-up presented from inside the tabs (guest → account).
+struct GuestSignInSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(SessionStore.self) private var session
+    @State private var showSignUp = false
 
-struct TeamView: View {
     var body: some View {
-        Text("Team").navigationTitle("Team")
-        // TODO: Member list, invite, role management via /api/team/invites
+        NavigationStack {
+            Group {
+                if showSignUp {
+                    SignUpView(onSignIn: { showSignUp = false }, onContinueAsGuest: { dismiss() })
+                } else {
+                    SignInView(onSignUp: { showSignUp = true }, onContinueAsGuest: { dismiss() })
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(t("mobile.common.close")) { dismiss() } }
+            }
+        }
+        .onChange(of: session.isSignedIn) { _, signedIn in if signedIn { dismiss() } }
     }
 }
 
-struct SupportView: View {
+// MARK: - Settings (src/screens/settings/SettingsScreen.tsx)
+
+struct SettingsView: View {
+    @Environment(APIClient.self) private var api
+    @Environment(FeatureManager.self) private var features
+    @Environment(\.openURL) private var openURL
+
+    @State private var isOpeningBilling = false
+    @State private var errorMessage: String?
+
+    private struct URLResponse: Decodable { let url: String? }
+
+    private var isActive: Bool { features.subscriptionStatus == .active || features.subscriptionStatus == .trialing }
+
+    private var billingDescription: String {
+        if isActive {
+            return features.isTrialing
+                ? t("mobile.settings.billing.descriptionTrial", default: "Free trial active")
+                : t("mobile.settings.billing.descriptionActive", default: "Tap subscription active")
+        }
+        return t("mobile.settings.billing.description")
+    }
+
     var body: some View {
-        Text("Support").navigationTitle("Support")
-        // TODO: Ticket list, create, reply via /api/support/tickets
+        List {
+            Section {
+                Text(t("mobile.settings.subtitle")).foregroundStyle(.secondary).listRowBackground(Color.clear)
+            }
+            Section(t("mobile.settings.section.yourBusiness")) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t("mobile.settings.venue.title"))
+                        Text(t("mobile.settings.venue.description")).font(.caption)
+                    }
+                    Spacer()
+                    Text(t("mobile.common.comingSoon")).font(.caption2)
+                }
+                .foregroundStyle(.secondary)
+            }
+            Section(t("mobile.settings.section.account")) {
+                Button { Task { await openBilling() } } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("mobile.settings.billing.title")).foregroundStyle(.primary)
+                            Text(billingDescription).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if isOpeningBilling { ProgressView() }
+                        else { Image(systemName: "arrow.up.forward.square").foregroundStyle(.tertiary) }
+                    }
+                }
+                .disabled(isOpeningBilling)
+                NavigationLink(value: ProfileRoute.deleteAccount) {
+                    Text(t("tapMobile.deleteAccount.headerTitle")).foregroundStyle(.red)
+                }
+            }
+        }
+        .navigationTitle(t("mobile.settings.title"))
+        .errorAlert($errorMessage)
+    }
+
+    /// Opens Stripe Checkout (no subscription) or the billing portal (active), like `useTapSubscription`.
+    private func openBilling() async {
+        isOpeningBilling = true
+        defer { isOpeningBilling = false }
+        let path = isActive ? "/api/billing/create-portal-session" : "/api/billing/create-checkout-session"
+        do {
+            let response: URLResponse = try await api.post(path)
+            if let string = response.url, let url = URL(string: string) { openURL(url) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }
 
-struct WifiSettingsView: View {
+// MARK: - Delete account (settings/delete-account.tsx)
+
+/// Matches the RN app: confirm by typing your email, then send a deletion request email.
+struct DeleteAccountView: View {
+    @Environment(AuthManager.self) private var auth
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmEmail = ""
+
+    private var emailsMatch: Bool {
+        !auth.email.isEmpty && confirmEmail.trimmed.lowercased() == auth.email.lowercased()
+    }
+
     var body: some View {
-        Text("Wi-Fi Settings").navigationTitle("Wi-Fi")
+        ScrollView {
+            VStack(spacing: 20) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.red)
+                    .frame(width: 56, height: 56)
+                    .background(Color.red.opacity(0.1), in: Circle())
+                    .accessibilityHidden(true)
+                Text(t("tapMobile.deleteAccount.title")).font(.title2.bold()).multilineTextAlignment(.center)
+                Text(t("tapMobile.deleteAccount.body")).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(t("tapMobile.deleteAccount.warning"))
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(t("tapMobile.deleteAccount.confirmPrompt", ["email": auth.email])).font(.subheadline)
+                    TextField("you@example.com", text: $confirmEmail)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(12)
+                        .background(Theme.backgroundSecondary, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(emailsMatch ? Color.red : Color(uiColor: .separator)))
+                }
+
+                Button {
+                    let body = "Please delete my account and all locations. Email: \(auth.email)".queryEncoded
+                    if let url = URL(string: "mailto:hello@linxwell.co.uk?subject=Delete%20Account%20Request&body=\(body)") {
+                        openURL(url)
+                    }
+                } label: {
+                    Text(t("tapMobile.deleteAccount.button"))
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .foregroundStyle(emailsMatch ? .white : .secondary)
+                        .background(emailsMatch ? Color.red : Color(uiColor: .systemGray5), in: RoundedRectangle(cornerRadius: 12))
+                }
+                .disabled(!emailsMatch)
+
+                Button(t("mobile.common.cancel")) { dismiss() }
+            }
+            .padding(24)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(t("tapMobile.deleteAccount.headerTitle"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

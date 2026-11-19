@@ -2,15 +2,18 @@ import SwiftUI
 
 /// Loyalty tab navigation — dashboard with nested destinations.
 struct LoyaltyNavigationStack: View {
+    @Environment(AppRouter.self) private var router
+
     var body: some View {
-        NavigationStack {
+        @Bindable var router = router
+        NavigationStack(path: $router.loyaltyPath) {
             LoyaltyDashboardView()
                 .navigationDestination(for: LoyaltyRoute.self) { route in
                     switch route {
                     case .customers:
                         LoyaltyCustomersView()
-                    case .customerDetail(let id):
-                        LoyaltyCustomerDetailView(customerId: id)
+                    case .customerDetail(let customer):
+                        LoyaltyCustomerDetailView(customer: customer)
                     case .customerSettings:
                         LoyaltyCustomerSettingsView()
                     case .insights:
@@ -33,12 +36,12 @@ struct LoyaltyNavigationStack: View {
 
 enum LoyaltyRoute: Hashable {
     case customers
-    case customerDetail(id: String)
+    case customerDetail(LoyaltyCustomerSummary)
     case customerSettings
     case insights
     case rewards
     case stampCard
     case campaigns
     case automations
-    case automationDetail(type: String)
+    case automationDetail(type: AutomationType)
 }

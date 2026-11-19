@@ -1,114 +1,225 @@
 import Foundation
 import Observation
+import os
 
 /// Mobile API client — mirrors the React Native `apiClient()` pattern.
 ///
 /// Headers sent on every request:
 /// - `Authorization: Bearer <clerk-jwt>` when authenticated
 /// - `x-guest-token: <token>` when guest (no Clerk JWT)
-/// - `x-client-type: mobile` on POST/PUT/PATCH/DELETE (CSRF bypass)
+/// - `x-client-type: mobile` on POST/PUT/PATCH/DELETE
+/// - `x-csrf-token` + matching `csrf-token` cookie on POST/PUT/PATCH/DELETE — the web
+///   middleware's double-submit CSRF check has no mobile bypass, so mutations to
+///   non-exempt routes (e.g. `/api/shop/checkout`) are rejected with 403 without it
 /// - `Content-Type: application/json` on mutations with body
+///
+/// Decoding: responses mix snake_case and camelCase keys, so the default
+/// decoder uses `.convertFromSnakeCase` and models declare camelCase
+/// properties (which match both forms). Use `getRaw`/`requestRaw` when the
+/// payload contains free-form JSON whose keys must be preserved verbatim.
+///
+/// Encoding: request bodies are sent exactly as declared — the backend
+/// expects camelCase bodies (matching the RN hooks).
 @Observable
-final class APIClient: Sendable {
+final class APIClient {
     private let session: SessionStore
-    private let baseURL: URL
-    private let decoder = JSONDecoder()
-    private let encoder = JSONEncoder()
+    private let baseURL: String
 
-    init(
-        session: SessionStore,
-        baseURL: URL = URL(string: Configuration.apiBaseURL)!
-    ) {
-        self.session = session
-        self.baseURL = baseURL
-
+    @ObservationIgnored private let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .iso8601
-        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return decoder
+    }()
+    @ObservationIgnored private let rawDecoder = JSONDecoder()
+    @ObservationIgnored private let encoder = JSONEncoder()
+    /// Cached CSRF token from `/api/csrf-token` (server cookie lives 24h).
+    @ObservationIgnored private var csrfToken: String?
+
+    init(session: SessionStore, baseURL: String = Configuration.apiBaseURL) {
+        self.session = session
+        self.baseURL = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
     }
 
     // MARK: - Public API
 
     /// GET request returning decoded JSON.
     func get<T: Decodable>(_ path: String) async throws -> T {
-        try await request(path, method: .get)
+        try await decode(await perform(path, method: .get, body: nil), path: path, raw: false)
     }
 
-    /// POST request with optional body, returning decoded JSON.
+    /// GET request decoded without key conversion (for free-form JSON payloads).
+    func getRaw<T: Decodable>(_ path: String) async throws -> T {
+        try await decode(await perform(path, method: .get, body: nil), path: path, raw: true)
+    }
+
     func post<T: Decodable>(_ path: String, body: (some Encodable)? = Optional<EmptyBody>.none) async throws -> T {
-        try await request(path, method: .post, body: body)
+        try await decode(await perform(path, method: .post, body: try encode(body)), path: path, raw: false)
     }
 
-    /// PUT request with optional body, returning decoded JSON.
     func put<T: Decodable>(_ path: String, body: (some Encodable)? = Optional<EmptyBody>.none) async throws -> T {
-        try await request(path, method: .put, body: body)
+        try await decode(await perform(path, method: .put, body: try encode(body)), path: path, raw: false)
     }
 
-    /// PATCH request with optional body, returning decoded JSON.
     func patch<T: Decodable>(_ path: String, body: (some Encodable)? = Optional<EmptyBody>.none) async throws -> T {
-        try await request(path, method: .patch, body: body)
+        try await decode(await perform(path, method: .patch, body: try encode(body)), path: path, raw: false)
     }
 
-    /// DELETE request returning decoded JSON.
     func delete<T: Decodable>(_ path: String) async throws -> T {
-        try await request(path, method: .delete)
+        try await decode(await perform(path, method: .delete, body: nil), path: path, raw: false)
     }
 
-    /// POST/PUT/PATCH/DELETE that returns no meaningful body.
+    /// Mutation that ignores the response body.
     func send(_ path: String, method: HTTPMethod, body: (some Encodable)? = Optional<EmptyBody>.none) async throws {
-        let _: EmptyResponse = try await request(path, method: method, body: body)
+        _ = try await perform(path, method: method, body: try encode(body))
+    }
+
+    /// Multipart upload of a single file field (used for logo / cover / photo uploads).
+    func upload<T: Decodable>(
+        _ path: String,
+        fileData: Data,
+        fileName: String,
+        mimeType: String,
+        fieldName: String = "file",
+        fields: [String: String] = [:]
+    ) async throws -> T {
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+        for (key, value) in fields {
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n")
+        }
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(fieldName)\"; filename=\"\(fileName)\"\r\n")
+        body.append("Content-Type: \(mimeType)\r\n\r\n")
+        body.append(fileData)
+        body.append("\r\n--\(boundary)--\r\n")
+
+        let data = try await perform(
+            path,
+            method: .post,
+            body: body,
+            contentType: "multipart/form-data; boundary=\(boundary)",
+            timeout: 60
+        )
+        return try decode(data, path: path, raw: false)
     }
 
     // MARK: - Core request
 
-    private func request<T: Decodable>(
+    private func encode(_ body: (some Encodable)?) throws -> Data? {
+        guard let body else { return nil }
+        return try encoder.encode(body)
+    }
+
+    private func perform(
         _ path: String,
         method: HTTPMethod,
-        body: (some Encodable)? = Optional<EmptyBody>.none
-    ) async throws -> T {
-        let url = baseURL.appendingPathComponent(path)
-        var urlRequest = URLRequest(url: url)
-        urlRequest.httpMethod = method.rawValue
-        urlRequest.timeoutInterval = 15
+        body: Data?,
+        contentType: String = "application/json",
+        timeout: TimeInterval = 15,
+        isCSRFRetry: Bool = false
+    ) async throws -> Data {
+        // String concatenation (not appendingPathComponent) so `?query` survives.
+        guard let url = URL(string: baseURL + Self.scopedToLocation(path, locationId: session.tenantId)) else {
+            throw APIError.invalidURL(path)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method.rawValue
+        request.timeoutInterval = timeout
 
-        // Auth headers
         if let token = await session.clerkToken() {
-            urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         } else if let guestToken = session.guestToken {
-            urlRequest.setValue(guestToken, forHTTPHeaderField: "x-guest-token")
+            request.setValue(guestToken, forHTTPHeaderField: "x-guest-token")
         }
 
-        // CSRF bypass for mutations
         if method.isMutation {
-            urlRequest.setValue("mobile", forHTTPHeaderField: "x-client-type")
+            request.setValue("mobile", forHTTPHeaderField: "x-client-type")
+            if let body {
+                request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+                request.httpBody = body
+            }
+            // Double-submit: send the token as both header and cookie. Cookies are set
+            // explicitly (not via the shared cookie store) so the pair always matches.
+            let token = try await currentCSRFToken()
+            request.httpShouldHandleCookies = false
+            request.setValue(token, forHTTPHeaderField: "x-csrf-token")
+            request.setValue("csrf-token=\(token)", forHTTPHeaderField: "Cookie")
         }
 
-        // Body
-        if method.isMutation, let body {
-            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            urlRequest.httpBody = try encoder.encode(body)
-        }
-
-        let (data, response) = try await URLSession.shared.data(for: urlRequest)
-
-        guard let httpResponse = response as? HTTPURLResponse else {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
-
-        guard httpResponse.statusCode >= 200, httpResponse.statusCode < 300 else {
-            throw APIError.httpError(
-                status: httpResponse.statusCode,
-                path: path,
-                body: String(data: data, encoding: .utf8)
-            )
+        // A rejected token (e.g. expired) gets one retry with a fresh one.
+        if method.isMutation, !isCSRFRetry, http.statusCode == 403,
+           Self.errorMessage(from: data) == "Invalid CSRF token" {
+            csrfToken = nil
+            return try await perform(path, method: method, body: body, contentType: contentType,
+                                     timeout: timeout, isCSRFRetry: true)
         }
+        guard (200..<300).contains(http.statusCode) else {
+            #if DEBUG
+            Logger(subsystem: "com.linxwell.tap", category: "API").error(
+                "\(method.rawValue, privacy: .public) \(path, privacy: .public) → \(http.statusCode) auth=\(request.value(forHTTPHeaderField: "Authorization") != nil) guest=\(request.value(forHTTPHeaderField: "x-guest-token") != nil) body=\(String(decoding: data.prefix(300), as: UTF8.self), privacy: .public)"
+            )
+            #endif
+            throw APIError.httpError(status: http.statusCode, path: path, message: Self.errorMessage(from: data))
+        }
+        return data
+    }
 
-        // Handle empty responses
-        if data.isEmpty, T.self == EmptyResponse.self {
+    private func decode<T: Decodable>(_ data: Data, path: String, raw: Bool) throws -> T {
+        if T.self == EmptyResponse.self {
             return EmptyResponse() as! T
         }
+        do {
+            return try (raw ? rawDecoder : decoder).decode(T.self, from: data)
+        } catch {
+            #if DEBUG
+            print("[APIClient] Decode failed for \(path): \(error)")
+            #endif
+            throw APIError.decoding(path: path, underlying: error)
+        }
+    }
 
-        return try decoder.decode(T.self, from: data)
+    private struct CSRFTokenResponse: Decodable { let token: String }
+
+    /// Returns the cached CSRF token, fetching one from `/api/csrf-token` if needed.
+    private func currentCSRFToken() async throws -> String {
+        if let csrfToken { return csrfToken }
+        guard let url = URL(string: baseURL + "/api/csrf-token") else {
+            throw APIError.invalidURL("/api/csrf-token")
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        // Don't send a stale cookie: the server would echo that value back instead
+        // of minting a new one, and we want the response token to be authoritative.
+        request.httpShouldHandleCookies = false
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw APIError.invalidResponse
+        }
+        let token = try rawDecoder.decode(CSRFTokenResponse.self, from: data).token
+        csrfToken = token
+        return token
+    }
+
+    /// Loyalty endpoints are location-scoped and reject requests without `locationId`
+    /// (`400 "locationId is required."`). Each location is its own tenant, so the current
+    /// location id is the session's `tenantId` (as the RN rewards screen assumes).
+    /// Appended here once rather than in every loyalty call; an explicit `locationId` wins.
+    static func scopedToLocation(_ path: String, locationId: String?) -> String {
+        guard path.hasPrefix("/api/loyalty/"), let locationId, !path.contains("locationId=") else { return path }
+        let separator = path.contains("?") ? "&" : "?"
+        return "\(path)\(separator)locationId=\(locationId.queryEncoded)"
+    }
+
+    /// Mirrors RN `ApiError`: prefer the `{ error: string }` field from the body.
+    private static func errorMessage(from data: Data) -> String? {
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let message = object["error"] as? String { return message }
+            if let message = object["message"] as? String { return message }
+        }
+        return nil
     }
 }
 
@@ -121,29 +232,39 @@ enum HTTPMethod: String {
     case patch = "PATCH"
     case delete = "DELETE"
 
-    var isMutation: Bool {
-        self != .get
-    }
+    var isMutation: Bool { self != .get }
 }
 
 struct EmptyBody: Encodable {}
 struct EmptyResponse: Decodable {}
 
 enum APIError: LocalizedError {
+    case invalidURL(String)
     case invalidResponse
-    case httpError(status: Int, path: String, body: String?)
+    case httpError(status: Int, path: String, message: String?)
+    case decoding(path: String, underlying: Error)
 
     var errorDescription: String? {
         switch self {
+        case .invalidURL(let path):
+            return "Invalid URL: \(path)"
         case .invalidResponse:
             return "Invalid server response"
-        case .httpError(let status, let path, let body):
-            return body ?? "API error \(status) on \(path)"
+        case .httpError(let status, let path, let message):
+            return message ?? "API error \(status) on \(path)"
+        case .decoding:
+            return t("mobile.common.error")
         }
     }
 
     var statusCode: Int? {
         if case .httpError(let status, _, _) = self { return status }
         return nil
+    }
+}
+
+private extension Data {
+    mutating func append(_ string: String) {
+        append(Data(string.utf8))
     }
 }

@@ -210,13 +210,13 @@ struct QRScannerView: View {
         // Haptic feedback
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
+        guard loyaltyPublicId(fromQRCode: code) != nil else {
+            scanState = .error("Invalid QR code")
+            return
+        }
         Task {
             do {
-                let result: ScanResult = try await api.post(
-                    APIRoutes.Scanner.scan,
-                    body: ScanRequest(qrData: code)
-                )
-                scanState = .result(result)
+                scanState = .result(try await api.scanLoyaltyCard(code))
             } catch {
                 scanState = .error(error.localizedDescription)
             }
@@ -226,12 +226,10 @@ struct QRScannerView: View {
     private func awardStamp(_ result: ScanResult) {
         Task {
             do {
-                let _: EmptyResponse = try await api.post(
-                    APIRoutes.Scanner.award,
-                    body: AwardRequest(publicId: result.publicId)
-                )
+                var updated = result
+                updated.visitCount = try await api.awardStamp(publicId: result.publicId)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                scanState = .awarded(result)
+                scanState = .awarded(updated)
             } catch {
                 scanState = .error(error.localizedDescription)
             }
@@ -255,17 +253,9 @@ struct ScanResult: Decodable {
     let publicId: String
     let displayName: String
     let programmeName: String
-    let visitCount: Int
+    var visitCount: Int
     let visitsRequired: Int
     let rewardDisplay: String
-}
-
-private struct ScanRequest: Encodable {
-    let qrData: String
-}
-
-private struct AwardRequest: Encodable {
-    let publicId: String
 }
 
 // MARK: - Result cards
