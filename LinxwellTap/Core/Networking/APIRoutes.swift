@@ -91,6 +91,8 @@ enum APIRoutes {
     // MARK: - Support
     enum Support {
         static let tickets = "/api/support/tickets"
+        static func ticket(_ id: String) -> String { "\(tickets)/\(id)" }
+        static func messages(_ id: String) -> String { "\(tickets)/\(id)/messages" }
     }
 
     // MARK: - Guest

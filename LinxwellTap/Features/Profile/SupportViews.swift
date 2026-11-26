@@ -75,6 +75,13 @@ enum SupabaseREST {
     }
 }
 
+/// The `error` text from a `/api/support/tickets…` response (e.g. "This ticket is closed."), if any.
+private func serverMessage(_ error: Error) -> String? {
+    if case .httpError(_, _, let message)? = error as? APIError { return message }
+    return nil
+}
+
+// Writes go through the backend routes (server sets tenant_id / sender_type); reads use SupabaseREST above.
 private struct CreateTicketBody: Encodable { let category: String; let subject: String; let message: String }
 private struct ReplyBody: Encodable { let message: String }
 private struct MarkReadBody: Encodable {
@@ -303,7 +310,7 @@ private struct TicketDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if ticket.hasUnreadReply == true {
-                try? await api.send("/api/support/tickets/\(ticket.id)", method: .patch, body: MarkReadBody())
+                try? await api.send(APIRoutes.Support.ticket(ticket.id), method: .patch, body: MarkReadBody())
             }
             await loadMessages()
         }
@@ -322,11 +329,11 @@ private struct TicketDetailView: View {
         isSending = true
         defer { isSending = false }
         do {
-            try await api.send("/api/support/tickets/\(ticket.id)/messages", method: .post, body: ReplyBody(message: text))
+            try await api.send(APIRoutes.Support.messages(ticket.id), method: .post, body: ReplyBody(message: text))
             reply = ""
             await loadMessages()
         } catch {
-            errorMessage = "Failed to send reply. Please try again."
+            errorMessage = serverMessage(error) ?? "Failed to send reply. Please try again."
         }
     }
 }
@@ -381,11 +388,11 @@ private struct CreateTicketSheet: View {
         isCreating = true
         defer { isCreating = false }
         do {
-            try await api.send("/api/support/tickets", method: .post,
+            try await api.send(APIRoutes.Support.tickets, method: .post,
                                body: CreateTicketBody(category: category, subject: subjectText, message: messageText))
             notice = ("Ticket created", "We'll get back to you soon.", true)
         } catch {
-            notice = ("Error", "Failed to create ticket. Please try again.", false)
+            notice = ("Error", serverMessage(error) ?? "Failed to create ticket. Please try again.", false)
         }
     }
 }
