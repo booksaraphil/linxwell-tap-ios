@@ -107,6 +107,20 @@ enum APIRoutes {
         static let provision = "/api/onboarding/provision"
     }
 
+    // MARK: - Gallery (photo gallery, business side)
+    enum Gallery {
+        static let places = "/api/gallery/places"
+        static let upload = "/api/gallery"
+        static let settings = "/api/gallery/settings"
+        static func list(locationId: String, tab: String) -> String {
+            queryPath("/api/gallery", [("locationId", locationId), ("tab", tab)])
+        }
+        static func photo(_ id: String) -> String { "/api/gallery/\(id)" }
+        static func delete(_ id: String, locationId: String) -> String {
+            queryPath(photo(id), [("locationId", locationId)])
+        }
+    }
+
     // MARK: - Account
     enum Account {
         static let delete = "/api/account/delete"

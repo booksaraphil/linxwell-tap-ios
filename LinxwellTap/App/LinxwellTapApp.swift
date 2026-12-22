@@ -10,11 +10,14 @@ struct LinxwellTapApp: App {
     @State private var features = FeatureManager()
     @State private var permissions = PermissionsManager()
     @State private var pageConfig = PageConfigStore()
+    @State private var gallery: GalleryStore
 
     init() {
         let session = SessionStore()
         self._session = State(initialValue: session)
-        self._apiClient = State(initialValue: APIClient(session: session))
+        let apiClient = APIClient(session: session)
+        self._apiClient = State(initialValue: apiClient)
+        self._gallery = State(initialValue: GalleryStore(backend: LiveGalleryBackend(api: apiClient)))
         self._auth = State(initialValue: AuthManager(session: session))
     }
 
@@ -27,6 +30,7 @@ struct LinxwellTapApp: App {
                 .environment(features)
                 .environment(permissions)
                 .environment(pageConfig)
+                .environment(gallery)
                 .environment(appDelegate.push)
                 .tint(Theme.brandBlue)
         }

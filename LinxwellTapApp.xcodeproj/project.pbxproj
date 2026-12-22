@@ -492,7 +492,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "LinxwellTapApp-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Linxwell Tap";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Linxwell Tap uses the camera to scan QR codes.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Linxwell Tap uses the camera to scan QR codes and take photos for your gallery and menus.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -523,7 +523,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "LinxwellTapApp-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Linxwell Tap";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Linxwell Tap uses the camera to scan QR codes.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Linxwell Tap uses the camera to scan QR codes and take photos for your gallery and menus.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

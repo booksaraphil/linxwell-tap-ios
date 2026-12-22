@@ -14,6 +14,8 @@ struct ServicesNavigationStack: View {
                         ServiceMenuDetailView(menuId: menuId)
                     case .importServices(let menuId):
                         ServiceImportView(targetMenuId: menuId)
+                    case .gallery:
+                        GalleryView()
                     }
                 }
         }
@@ -23,4 +25,5 @@ struct ServicesNavigationStack: View {
 enum ServicesRoute: Hashable {
     case menuDetail(menuId: String)
     case importServices(menuId: String? = nil)
+    case gallery
 }

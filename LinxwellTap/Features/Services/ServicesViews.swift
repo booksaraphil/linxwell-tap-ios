@@ -158,6 +158,7 @@ struct ServicesListView: View {
     @Environment(APIClient.self) private var api
     @Environment(SessionStore.self) private var session
     @Environment(PageConfigStore.self) private var store
+    @Environment(GalleryStore.self) private var gallery
 
     @State private var showHowItWorks = false
     @State private var showNewMenu = false
@@ -168,6 +169,12 @@ struct ServicesListView: View {
     var body: some View {
         let menus = store.serviceMenus
         List {
+            if !gallery.places.isEmpty {
+                Section { GalleryRow() }
+                if menus.isEmpty && store.response != nil {
+                    emptyState.listRowBackground(Color.clear)
+                }
+            }
             if !menus.isEmpty {
                 Section {
                     ForEach(menus) { menu in
@@ -189,14 +196,8 @@ struct ServicesListView: View {
         .navigationTitle(t("tapMobile.services.headerTitle"))
         .overlay {
             if menus.isEmpty && store.response != nil {
-                ContentUnavailableView {
-                    Label(t("tapMobile.services.emptyTitle"), systemImage: "list.bullet.rectangle")
-                } description: {
-                    Text(t("tapMobile.services.emptyBody"))
-                } actions: {
-                    Button(t("tapMobile.services.emptyCreateButton")) { showNewMenu = true }
-                        .buttonStyle(.borderedProminent)
-                }
+                // With a Gallery row above, the empty state is a row of the list instead.
+                if gallery.places.isEmpty { emptyState }
             } else if store.response == nil {
                 if store.isLoading { ProgressView().controlSize(.large) }
                 else if let error = store.error {
@@ -215,7 +216,11 @@ struct ServicesListView: View {
                     .accessibilityLabel(t("tapMobile.services.newMenuAccessibility"))
             }
         }
-        .refreshable { await store.load(api: api, session: session, force: true) }
+        .refreshable {
+            await store.load(api: api, session: session, force: true)
+            await loadGalleryPlaces()
+        }
+        .task(id: "\(session.generation)|\(session.isSignedIn)") { await loadGalleryPlaces() }
         .sheet(isPresented: $showHowItWorks) { ServicesHowItWorksSheet() }
         .sheet(isPresented: $showNewMenu) {
             NewMenuSheet { name, type in
@@ -235,6 +240,21 @@ struct ServicesListView: View {
             Text(t("tapMobile.services.deleteAlertBody", ["name": menu.name]))
         }
         .errorAlert($errorMessage, title: t("tapMobile.services.errorTitle"))
+    }
+
+    private var emptyState: some View {
+        ContentUnavailableView {
+            Label(t("tapMobile.services.emptyTitle"), systemImage: "list.bullet.rectangle")
+        } description: {
+            Text(t("tapMobile.services.emptyBody"))
+        } actions: {
+            Button(t("tapMobile.services.emptyCreateButton")) { showNewMenu = true }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private func loadGalleryPlaces() async {
+        await gallery.loadPlaces(isSignedIn: session.isSignedIn, generation: session.generation)
     }
 
     private func toggle(_ menu: ServiceMenu) async {
