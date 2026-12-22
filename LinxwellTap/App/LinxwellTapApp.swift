@@ -23,16 +23,20 @@ struct LinxwellTapApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(session)
-                .environment(apiClient)
-                .environment(auth)
-                .environment(features)
-                .environment(permissions)
-                .environment(pageConfig)
-                .environment(gallery)
-                .environment(appDelegate.push)
-                .tint(Theme.brandBlue)
+            if Configuration.isRunningTests {
+                Color.clear
+            } else {
+                RootView()
+                    .environment(session)
+                    .environment(apiClient)
+                    .environment(auth)
+                    .environment(features)
+                    .environment(permissions)
+                    .environment(pageConfig)
+                    .environment(gallery)
+                    .environment(appDelegate.push)
+                    .tint(Theme.brandBlue)
+            }
         }
     }
 }

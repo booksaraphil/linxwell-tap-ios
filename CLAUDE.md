@@ -39,7 +39,10 @@ web repo sometimes say `apps/ios` and describe that copy: check against this rep
   -scheme LinxwellTapApp -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build`
 - **New files need no project edits:** the project uses synchronised folders (Xcode 16 format), so a `.swift` file
   added under `LinxwellTap/` is built automatically. Adding a *target* (e.g. unit tests) is done in Xcode.
-- **No test target yet** and no mock server. Check logic in small pure types; use SwiftUI previews with sample data.
+- **Tests:** target `LinxwellTapAppTests` (Swift Testing, folder of the same name; new files are picked up). Run with
+  Cmd-U, or the command above with `test` instead of `build`. Only the gallery is covered so far. The app stays idle
+  under test (`Configuration.isRunningTests`), and tests use fakes or a stub, never the live server. No mock server:
+  use SwiftUI previews with sample data for screens.
 - Other server: set `API_BASE_URL` in the scheme's environment (Debug only), e.g. `http://localhost:3000` with
   `npm run dev` in `web-github/apps/web`.
 - One simulator at a time (this Mac has 8 GB).
@@ -88,7 +91,7 @@ web repo sometimes say `apps/ios` and describe that copy: check against this rep
 - **Waits for the server:** the web repo's `feat/gallery` must be merged and `20261222100000_tap_gallery.sql` applied.
   Until then `/places` fails and the row stays hidden. Then test end to end with a test business.
 - **Waits for the owner:** approval on the web only at launch? (plan, decision 4); Apple's rules for apps that show
-  people's photos, before App Store review; whether to add a unit test target.
+  people's photos, before App Store review.
 - **To raise for the web plan:**
   - `check: null` means "being checked", but also "the check never ran" if the job after the upload died. Such a photo
     says "Being checked" for ever. Retry it, or mark it `failed` after a few minutes.

@@ -15,6 +15,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		26C2B23F30DACA73005BF6C2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000050 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000040;
+			remoteInfo = LinxwellTapApp;
+		};
 		4329B5FD30B7EEF300EDC866 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = A10000000000000000000050 /* Project object */;
@@ -40,6 +47,7 @@
 
 /* Begin PBXFileReference section */
 		26676E6F30A256ED00D2C4B2 /* LinxwellTapApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LinxwellTapApp.entitlements; sourceTree = "<group>"; };
+		26C2B23B30DACA73005BF6C2 /* LinxwellTapAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LinxwellTapAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4329B5F330B7EEF000EDC866 /* LinxwellTapClip.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LinxwellTapClip.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000010 /* LinxwellTapApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LinxwellTapApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000011 /* LinxwellTapApp-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "LinxwellTapApp-Info.plist"; sourceTree = "<group>"; };
@@ -56,6 +64,11 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		26C2B23C30DACA73005BF6C2 /* LinxwellTapAppTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LinxwellTapAppTests;
+			sourceTree = "<group>";
+		};
 		4329B5F430B7EEF000EDC866 /* LinxwellTapClip */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -72,6 +85,13 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		26C2B23830DACA73005BF6C2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		4329B5F030B7EEF000EDC866 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -107,6 +127,7 @@
 				A10000000000000000000020 /* LinxwellTap */,
 				A10000000000000000000011 /* LinxwellTapApp-Info.plist */,
 				4329B5F430B7EEF000EDC866 /* LinxwellTapClip */,
+				26C2B23C30DACA73005BF6C2 /* LinxwellTapAppTests */,
 				4329B5EC30AEE85300EDC866 /* Frameworks */,
 				A10000000000000000000002 /* Products */,
 			);
@@ -117,6 +138,7 @@
 			children = (
 				A10000000000000000000010 /* LinxwellTapApp.app */,
 				4329B5F330B7EEF000EDC866 /* LinxwellTapClip.app */,
+				26C2B23B30DACA73005BF6C2 /* LinxwellTapAppTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -124,6 +146,29 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		26C2B23A30DACA73005BF6C2 /* LinxwellTapAppTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 26C2B24130DACA73005BF6C2 /* Build configuration list for PBXNativeTarget "LinxwellTapAppTests" */;
+			buildPhases = (
+				26C2B23730DACA73005BF6C2 /* Sources */,
+				26C2B23830DACA73005BF6C2 /* Frameworks */,
+				26C2B23930DACA73005BF6C2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				26C2B24030DACA73005BF6C2 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				26C2B23C30DACA73005BF6C2 /* LinxwellTapAppTests */,
+			);
+			name = LinxwellTapAppTests;
+			packageProductDependencies = (
+			);
+			productName = LinxwellTapAppTests;
+			productReference = 26C2B23B30DACA73005BF6C2 /* LinxwellTapAppTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		4329B5F230B7EEF000EDC866 /* LinxwellTapClip */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4329B60130B7EEF400EDC866 /* Build configuration list for PBXNativeTarget "LinxwellTapClip" */;
@@ -184,6 +229,10 @@
 				LastSwiftUpdateCheck = 2720;
 				LastUpgradeCheck = 2720;
 				TargetAttributes = {
+					26C2B23A30DACA73005BF6C2 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = A10000000000000000000040;
+					};
 					4329B5F230B7EEF000EDC866 = {
 						CreatedOnToolsVersion = 27.2;
 					};
@@ -242,11 +291,19 @@
 			targets = (
 				A10000000000000000000040 /* LinxwellTapApp */,
 				4329B5F230B7EEF000EDC866 /* LinxwellTapClip */,
+				26C2B23A30DACA73005BF6C2 /* LinxwellTapAppTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		26C2B23930DACA73005BF6C2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		4329B5F130B7EEF000EDC866 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -264,6 +321,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		26C2B23730DACA73005BF6C2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		4329B5EF30B7EEF000EDC866 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -281,6 +345,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		26C2B24030DACA73005BF6C2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000040 /* LinxwellTapApp */;
+			targetProxy = 26C2B23F30DACA73005BF6C2 /* PBXContainerItemProxy */;
+		};
 		4329B5FE30B7EEF300EDC866 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 4329B5F230B7EEF000EDC866 /* LinxwellTapClip */;
@@ -289,6 +358,122 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		26C2B24230DACA73005BF6C2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = FJAXZ44V3S;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 1.0;
+				MTL_FAST_MATH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.linxwell.LinxwellTapAppTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LinxwellTapApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LinxwellTapApp";
+			};
+			name = Debug;
+		};
+		26C2B24330DACA73005BF6C2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = FJAXZ44V3S;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 1.0;
+				MTL_FAST_MATH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.linxwell.LinxwellTapAppTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LinxwellTapApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LinxwellTapApp";
+			};
+			name = Release;
+		};
 		4329B60230B7EEF400EDC866 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -545,6 +730,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		26C2B24130DACA73005BF6C2 /* Build configuration list for PBXNativeTarget "LinxwellTapAppTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				26C2B24230DACA73005BF6C2 /* Debug */,
+				26C2B24330DACA73005BF6C2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		4329B60130B7EEF400EDC866 /* Build configuration list for PBXNativeTarget "LinxwellTapClip" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
