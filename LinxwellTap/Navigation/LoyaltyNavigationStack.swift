@@ -3,11 +3,13 @@ import SwiftUI
 /// Loyalty tab navigation — dashboard with nested destinations.
 struct LoyaltyNavigationStack: View {
     @Environment(AppRouter.self) private var router
+    @Environment(SessionStore.self) private var session
 
     var body: some View {
         @Bindable var router = router
         NavigationStack(path: $router.loyaltyPath) {
             LoyaltyDashboardView()
+                .id(session.locationRevision)
                 .navigationDestination(for: LoyaltyRoute.self) { route in
                     switch route {
                     case .customers:
@@ -31,6 +33,9 @@ struct LoyaltyNavigationStack: View {
                     }
                 }
         }
+        // Everything here belongs to one location. Close it on a switch, or a form left
+        // open would save the old location's settings onto the new one.
+        .onChange(of: session.locationRevision) { router.loyaltyPath = [] }
     }
 }
 

@@ -11,6 +11,15 @@ enum Configuration {
         return (Bundle.main.infoDictionary?["APIBaseURL"] as? String)?.nilIfBlank ?? "https://linxwell.app"
     }
 
+    /// Unit tests launch the whole app. It must stay idle then, or it would call the live server.
+    static var isRunningTests: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        false
+        #endif
+    }
+
     /// Clerk publishable key. Set in Xcode build settings or Info.plist.
     static var clerkPublishableKey: String {
         Bundle.main.infoDictionary?["ClerkPublishableKey"] as? String ?? ""

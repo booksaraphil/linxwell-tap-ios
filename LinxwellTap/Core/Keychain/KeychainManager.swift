@@ -13,6 +13,7 @@ enum KeychainManager {
     static let guestOnboardedKey = "tap_guest_onboarded"
     static let pushTokenKey = "tap_push_token"
     static let scannerDeviceTokenKey = "tap_scanner_device_token"
+    static let scannerDeviceUserKey = "tap_scanner_device_user"
 
     // MARK: - Read
 

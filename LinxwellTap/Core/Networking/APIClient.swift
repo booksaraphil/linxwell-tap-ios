@@ -22,7 +22,7 @@ import os
 /// expects camelCase bodies (matching the RN hooks).
 @Observable
 final class APIClient {
-    private let session: SessionStore
+    let session: SessionStore
     private let baseURL: String
 
     @ObservationIgnored private let decoder: JSONDecoder = {
@@ -118,7 +118,8 @@ final class APIClient {
         isCSRFRetry: Bool = false
     ) async throws -> Data {
         // String concatenation (not appendingPathComponent) so `?query` survives.
-        guard let url = URL(string: baseURL + Self.scopedToLocation(path, locationId: session.tenantId)) else {
+        let locationId = Self.needsLocation(path) ? try await currentLocationId() : nil
+        guard let url = URL(string: baseURL + Self.scopedToLocation(path, locationId: locationId)) else {
             throw APIError.invalidURL(path)
         }
         var request = URLRequest(url: url)
@@ -204,22 +205,34 @@ final class APIClient {
     }
 
     /// Loyalty endpoints are location-scoped and reject requests without `locationId`
-    /// (`400 "locationId is required."`). Each location is its own tenant, so the current
-    /// location id is the session's `tenantId` (as the RN rewards screen assumes).
-    /// Appended here once rather than in every loyalty call; an explicit `locationId` wins.
+    /// (`400 "locationId is required."`). Appended here once rather than in every loyalty
+    /// call; an explicit `locationId` wins. Saves also need it in the body: see `LocationScoped`.
     static func scopedToLocation(_ path: String, locationId: String?) -> String {
-        guard path.hasPrefix("/api/loyalty/"), let locationId, !path.contains("locationId=") else { return path }
+        guard needsLocation(path), let locationId else { return path }
         let separator = path.contains("?") ? "&" : "?"
         return "\(path)\(separator)locationId=\(locationId.queryEncoded)"
     }
 
-    /// Mirrors RN `ApiError`: prefer the `{ error: string }` field from the body.
-    private static func errorMessage(from data: Data) -> String? {
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let message = object["error"] as? String { return message }
-            if let message = object["message"] as? String { return message }
-        }
-        return nil
+    private static func needsLocation(_ path: String) -> Bool {
+        path.hasPrefix("/api/loyalty/") && !path.contains("locationId=")
+    }
+
+    /// The current location's id, fetched once and then kept up to date by `fetchLocations`
+    /// and `switchLocation`.
+    func currentLocationId() async throws -> String {
+        if let id = session.currentLocationId { return id }
+        guard let id = TapLocation.current(in: try await fetchLocations())?.id else { throw APIError.noLocation }
+        return id
+    }
+
+    /// Mirrors RN `ApiError`: prefer the `{ error: string }` field from the body, unless it is
+    /// a code such as `already_today` and the body also has a readable `message`.
+    static func errorMessage(from data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let message = (object["message"] as? String)?.nilIfBlank
+        guard let error = object["error"] as? String else { return message }
+        let isCode = error.range(of: "^[a-z]+(_[a-z]+)*$", options: .regularExpression) != nil
+        return isCode ? message ?? error : error
     }
 }
 
@@ -238,9 +251,25 @@ enum HTTPMethod: String {
 struct EmptyBody: Encodable {}
 struct EmptyResponse: Decodable {}
 
+/// Adds `locationId` to a body. Loyalty saves read it from the body only, not the query.
+struct LocationScoped<Body: Encodable>: Encodable {
+    let locationId: String
+    let body: Body
+
+    private enum CodingKeys: String, CodingKey { case locationId }
+
+    func encode(to encoder: Encoder) throws {
+        try body.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(locationId, forKey: .locationId)
+    }
+}
+
 enum APIError: LocalizedError {
     case invalidURL(String)
     case invalidResponse
+    /// The account has no location yet, so there is nothing to load loyalty for.
+    case noLocation
     case httpError(status: Int, path: String, message: String?)
     case decoding(path: String, underlying: Error)
 
@@ -250,6 +279,8 @@ enum APIError: LocalizedError {
             return "Invalid URL: \(path)"
         case .invalidResponse:
             return "Invalid server response"
+        case .noLocation:
+            return t("tapMobile.locations.emptyBody")
         case .httpError(let status, let path, let message):
             return message ?? "API error \(status) on \(path)"
         case .decoding:

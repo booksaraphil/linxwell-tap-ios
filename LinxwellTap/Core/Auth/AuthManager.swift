@@ -87,6 +87,7 @@ final class AuthManager {
         let pendingGuestToken = session.guestToken ?? GuestSessionManager.getStoredToken()
 
         session.setSession(
+            userId: user.id,
             tenantId: meta.tenantId,
             role: meta.role,
             onboardingComplete: meta.onboardingComplete

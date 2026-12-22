@@ -16,6 +16,9 @@ struct LoyaltyRewardTier: Codable, Hashable, Identifiable {
     var rewardName: String
     var visitsRequired: Int
     var sortOrder: Int
+    var rewardType: String?
+    var rewardValue: Double?
+    var minSpendPence: Int?
 }
 
 struct PassAppearance: Codable, Hashable {
@@ -42,46 +45,45 @@ struct LoyaltyProgramme: Codable, Hashable {
     var rewardTiers: [LoyaltyRewardTier]?
 }
 
-/// Full PUT body for `/api/loyalty/programme` — the API requires every field,
-/// so toggles re-send the existing programme with one field changed.
+/// Full PUT body for `/api/loyalty/programme`. The API replaces every field and resets
+/// the ones left out, so start from the loaded programme and change only what was edited.
 struct ProgrammeSaveBody: Encodable {
     var name: String
+    var description: String?
     var isActive: Bool
     var autoEarnEnabled: Bool
     var rewardType: String
     var rewardValue: Double
     var visitsRequired: Int
     var rewardName: String
+    var minSpendPence: Int
     var cooldown: String?
     var showNearby: Bool?
     var passAppearance: PassAppearance?
 
-    /// Re-sends `programme` as-is (RN `useToggleActive`).
-    init(_ programme: LoyaltyProgramme, isActive: Bool) {
-        name = programme.name
+    /// `programme` as it is, or the defaults for a new one.
+    init(_ programme: LoyaltyProgramme?, isActive: Bool) {
+        name = programme?.name.nilIfBlank ?? "Rewards"
+        description = programme?.description
         self.isActive = isActive
-        autoEarnEnabled = programme.autoEarnEnabled ?? true
-        rewardType = programme.reward?.rewardType ?? "CUSTOM"
-        rewardValue = programme.reward?.rewardValue ?? 0
-        visitsRequired = programme.reward?.visitsRequired ?? 10
-        rewardName = programme.reward?.rewardName?.nilIfBlank ?? "Reward"
-        cooldown = programme.cooldown
-        showNearby = programme.showNearby
-        passAppearance = programme.passAppearance
+        autoEarnEnabled = programme?.autoEarnEnabled ?? true
+        rewardType = programme?.reward?.rewardType ?? "CUSTOM"
+        rewardValue = programme?.reward?.rewardValue ?? 0
+        visitsRequired = programme?.reward?.visitsRequired ?? 10
+        rewardName = programme?.reward?.rewardName?.nilIfBlank ?? "Reward"
+        minSpendPence = programme?.reward?.minSpendPence ?? 0
+        cooldown = programme?.cooldown
+        showNearby = programme?.showNearby
+        passAppearance = programme?.passAppearance
     }
 
-    init(name: String, rewardType: String, rewardValue: Double, visitsRequired: Int, rewardName: String,
-         cooldown: String?, showNearby: Bool, passAppearance: PassAppearance) {
-        self.name = name
-        isActive = true
-        autoEarnEnabled = true
-        self.rewardType = rewardType
-        self.rewardValue = rewardValue
-        self.visitsRequired = visitsRequired
-        self.rewardName = rewardName
-        self.cooldown = cooldown
-        self.showNearby = showNearby
-        self.passAppearance = passAppearance
+    /// The app edits rewards as text. An unchanged name keeps a discount a discount;
+    /// a new name makes it a custom reward.
+    mutating func rename(reward newName: String) {
+        guard newName != rewardName else { return }
+        rewardName = newName
+        rewardType = "CUSTOM"
+        rewardValue = 0
     }
 }
 
@@ -121,6 +123,7 @@ struct LoyaltyCustomer: Decodable, Identifiable, Hashable {
     var customerId: String?
     var status: String?
     var visitCount: Int?
+    var joinedAt: String?
     var createdAt: String?
     var lastStampAt: String?
     var firstName: String?
@@ -160,7 +163,7 @@ struct LoyaltyCustomerSummary: Hashable {
         visitCount = customer.visitCount ?? 0
         marketingOptIn = customer.marketingOptIn ?? customer.customers?.marketingOptIn ?? false
         status = customer.status ?? ""
-        createdAt = customer.createdAt
+        createdAt = customer.joinedAt ?? customer.createdAt
         lastStampAt = customer.lastStampAt?.nilIfBlank
         self.maxVisits = max(maxVisits, 1)
     }
@@ -298,6 +301,17 @@ struct SaveAutomationBody: Encodable {
     var rewardText: String?
 }
 
+extension SaveAutomationBody {
+    /// Switches an automation on or off. The server resets every field left out, so the
+    /// saved wording and timing go along; one never saved gets its type's defaults.
+    init(_ type: AutomationType, saved: LoyaltyAutomation?, isEnabled: Bool) {
+        self.init(automationType: type.rawValue, isEnabled: isEnabled,
+                  timingHours: saved?.timingHours ?? type.timingDefault,
+                  validDays: saved?.validDays ?? type.validDaysDefault,
+                  subjectLine: saved?.subjectLine, rewardText: saved?.rewardText)
+    }
+}
+
 /// Quick-pick reward texts shared by campaigns and automations.
 let rewardSuggestions = ["Free coffee", "20% off your next order", "Free pastry", "\u{00A3}1 coffee"]
 
@@ -311,7 +325,6 @@ extension APIClient {
     private struct HistoryResponse: Decodable { let history: [LoyaltyHistoryEntry] }
     private struct StampResponse: Decodable { let visitCount: Int }
     private struct RewardBody: Encodable { let rewardText: String; let validDays: Int }
-    private struct ToggleAutomationBody: Encodable { let automationType: String; let isEnabled: Bool }
     private struct PreviewEmailBody: Encodable { let automationType: String }
     private struct TierBody: Encodable {
         let programId: String
@@ -320,12 +333,17 @@ extension APIClient {
         var rewardType: String?
         var rewardValue: Double?
         var visitsRequired: Int?
+        var minSpendPence: Int?
     }
     private struct ProgrammeSaveResponse: Decodable {
         struct Saved: Decodable { let id: String? }
         let programme: Saved?
     }
     private struct UploadResponse: Decodable { let url: String }
+
+    private func inCurrentLocation<Body: Encodable>(_ body: Body) async throws -> LocationScoped<Body> {
+        LocationScoped(locationId: try await currentLocationId(), body: body)
+    }
 
     func loyaltyProgramme() async throws -> LoyaltyProgramme? {
         let response: ProgrammeResponse = try await get("/api/loyalty/programme")
@@ -336,7 +354,7 @@ extension APIClient {
     @discardableResult
     func saveLoyaltyProgramme(_ body: ProgrammeSaveBody) async throws -> String? {
         do {
-            let response: ProgrammeSaveResponse = try await put("/api/loyalty/programme", body: body)
+            let response: ProgrammeSaveResponse = try await put("/api/loyalty/programme", body: try await inCurrentLocation(body))
             return response.programme?.id
         } catch APIError.decoding {
             // Saved, but the response carried no programme payload.
@@ -344,10 +362,15 @@ extension APIClient {
         }
     }
 
-    func addRewardTier(programId: String, tier: LoyaltyRewardTier) async throws {
+    /// `saved` is the tier as loaded: an unchanged name keeps its discount (see `rename(reward:)`).
+    func addRewardTier(programId: String, tier: LoyaltyRewardTier, saved: LoyaltyRewardTier?) async throws {
+        let name = tier.rewardName.trimmed
+        let keepsReward = saved?.rewardName.trimmed == name
         try await send("/api/loyalty/programme/tiers", method: .post, body: TierBody(
-            programId: programId, sortOrder: tier.sortOrder, rewardName: tier.rewardName.trimmed,
-            rewardType: "CUSTOM", rewardValue: 0, visitsRequired: tier.visitsRequired
+            programId: programId, sortOrder: tier.sortOrder, rewardName: name,
+            rewardType: (keepsReward ? saved?.rewardType : nil) ?? "CUSTOM",
+            rewardValue: (keepsReward ? saved?.rewardValue : nil) ?? 0,
+            visitsRequired: tier.visitsRequired, minSpendPence: saved?.minSpendPence ?? 0
         ))
     }
 
@@ -375,7 +398,7 @@ extension APIClient {
     }
 
     func stampCustomer(_ customerId: String) async throws -> Int {
-        let response: StampResponse = try await post("/api/loyalty/customers/\(customerId)/stamp", body: EmptyBody())
+        let response: StampResponse = try await post("/api/loyalty/customers/\(customerId)/stamp", body: try await inCurrentLocation(EmptyBody()))
         return response.visitCount
     }
 
@@ -394,7 +417,7 @@ extension APIClient {
     }
 
     func saveLoyaltySegments(_ segments: LoyaltySegments) async throws {
-        try await send("/api/loyalty/segments", method: .put, body: segments)
+        try await send("/api/loyalty/segments", method: .put, body: try await inCurrentLocation(segments))
     }
 
     func campaignCounts(segment: String) async throws -> CampaignCountsResponse {
@@ -408,7 +431,7 @@ extension APIClient {
     }
 
     func createCampaign(_ body: CreateCampaignBody) async throws {
-        try await send("/api/loyalty/campaigns", method: .post, body: body)
+        try await send("/api/loyalty/campaigns", method: .post, body: try await inCurrentLocation(body))
     }
 
     func automations() async throws -> [LoyaltyAutomation] {
@@ -417,12 +440,13 @@ extension APIClient {
     }
 
     func toggleAutomation(_ type: AutomationType, isEnabled: Bool) async throws {
-        try await send("/api/loyalty/automations", method: .put,
-                       body: ToggleAutomationBody(automationType: type.rawValue, isEnabled: isEnabled))
+        // Read first: the list on screen may be older than an edit made on the web.
+        let saved = try await automations().first { $0.automationType == type.rawValue }
+        try await saveAutomation(SaveAutomationBody(type, saved: saved, isEnabled: isEnabled))
     }
 
     func saveAutomation(_ body: SaveAutomationBody) async throws {
-        try await send("/api/loyalty/automations", method: .put, body: body)
+        try await send("/api/loyalty/automations", method: .put, body: try await inCurrentLocation(body))
     }
 
     func sendAutomationPreview(_ type: AutomationType) async throws {

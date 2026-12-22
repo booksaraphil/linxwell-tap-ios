@@ -15,6 +15,8 @@ final class SessionStore {
 
     /// Clerk has an active signed-in user (mirrors `useAuth().isSignedIn`).
     var isSignedIn: Bool = false
+    /// Clerk user id. Paired scanners belong to the user, not the tenant.
+    private(set) var userId: String?
     var tenantId: String?
     var role: AppRole?
     var onboardingComplete: Bool = false
@@ -29,6 +31,21 @@ final class SessionStore {
 
     /// Bumped on sign-out / sign-in so screens can drop cached data.
     private(set) var generation = 0
+
+    // MARK: - Current location
+
+    /// The primary `tap_locations` id. Not the same thing as `tenantId`.
+    /// Nil until locations are first fetched (see `APIClient.currentLocationId()`).
+    private(set) var currentLocationId: String?
+    /// Bumped when the current location changes, so screens holding the old one's data can reset.
+    private(set) var locationRevision = 0
+
+    /// `switched`: the user picked this location, so even a first known value is a change.
+    func setCurrentLocation(_ id: String?, switched: Bool = false) {
+        guard id != currentLocationId else { return }
+        if switched || currentLocationId != nil { locationRevision += 1 }
+        currentLocationId = id
+    }
 
     // MARK: - Derived
 
@@ -58,9 +75,13 @@ final class SessionStore {
 
     // MARK: - Authenticated session
 
-    func setSession(tenantId: String?, role: AppRole?, onboardingComplete: Bool) {
-        if self.tenantId != tenantId { generation += 1 }
+    func setSession(userId: String? = nil, tenantId: String?, role: AppRole?, onboardingComplete: Bool) {
+        if self.tenantId != tenantId || self.userId != userId {
+            generation += 1
+            setCurrentLocation(nil)
+        }
         self.isSignedIn = true
+        self.userId = userId
         self.tenantId = tenantId
         self.role = role
         self.onboardingComplete = onboardingComplete
@@ -75,7 +96,9 @@ final class SessionStore {
 
     func clearSession() {
         generation += 1
+        setCurrentLocation(nil)
         self.isSignedIn = false
+        self.userId = nil
         self.tenantId = nil
         self.role = nil
         self.onboardingComplete = false

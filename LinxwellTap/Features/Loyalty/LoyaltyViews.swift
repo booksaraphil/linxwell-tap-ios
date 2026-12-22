@@ -324,7 +324,7 @@ struct LoyaltyCustomersView: View {
                 String(c.visitCount ?? 0),
                 c.status ?? "",
                 (c.customers?.marketingOptIn ?? c.marketingOptIn ?? false) ? "Yes" : "No",
-                Formatting.date(from: c.createdAt).map { $0.formatted(date: .numeric, time: .omitted) } ?? "",
+                Formatting.date(from: c.joinedAt ?? c.createdAt).map { $0.formatted(date: .numeric, time: .omitted) } ?? "",
             ]
         }
         let csv = ([header] + rows)
@@ -1057,18 +1057,11 @@ struct LoyaltyRewardsView: View {
     private func publish() async {
         isPublishing = true
         defer { isPublishing = false }
-        let reward = programme?.reward
         do {
-            try await api.saveLoyaltyProgramme(ProgrammeSaveBody(
-                name: programme?.name.nilIfBlank ?? "Rewards",
-                rewardType: reward?.rewardType ?? "CUSTOM",
-                rewardValue: reward?.rewardValue ?? 0,
-                visitsRequired: reward?.visitsRequired ?? 10,
-                rewardName: reward?.rewardName?.nilIfBlank ?? "Reward",
-                cooldown: programme?.cooldown,
-                showNearby: draft.showNearby,
-                passAppearance: draft.appearance
-            ))
+            var body = ProgrammeSaveBody(programme, isActive: true)
+            body.showNearby = draft.showNearby
+            body.passAppearance = draft.appearance
+            try await api.saveLoyaltyProgramme(body)
             showPublished = true
         } catch {
             errorMessage = t("tapMobile.loyaltyRewards.errorPublishBody")
@@ -1250,14 +1243,18 @@ struct LoyaltyStampCardView: View {
         isSaving = true
         defer { isSaving = false }
         do {
-            let savedId = try await api.saveLoyaltyProgramme(ProgrammeSaveBody(
-                name: trimmedName, rewardType: "CUSTOM", rewardValue: 0,
-                visitsRequired: visitsRequired, rewardName: trimmedReward,
-                cooldown: cooldown, showNearby: draft.showNearby, passAppearance: draft.appearance
-            ))
+            var body = ProgrammeSaveBody(programme, isActive: true)
+            body.name = trimmedName
+            body.rename(reward: trimmedReward)
+            body.visitsRequired = visitsRequired
+            body.cooldown = cooldown
+            body.showNearby = draft.showNearby
+            body.passAppearance = draft.appearance
+            let savedId = try await api.saveLoyaltyProgramme(body)
             if let programId = savedId ?? programme?.id {
                 for tier in extraTiers {
-                    try await api.addRewardTier(programId: programId, tier: tier)
+                    let saved = programme?.rewardTiers?.first { $0.id != nil && $0.id == tier.id }
+                    try await api.addRewardTier(programId: programId, tier: tier, saved: saved)
                 }
             }
             notice = (t("tapMobile.stampCard.savedTitle"), t("tapMobile.stampCard.savedBody"), false)
@@ -1483,6 +1480,7 @@ struct LoyaltyAutomationsView: View {
 
     @State private var automations: [LoyaltyAutomation]?
     @State private var loadError: String?
+    @State private var errorMessage: String?
 
     private func isEnabled(_ type: AutomationType) -> Bool {
         automations?.first { $0.automationType == type.rawValue }?.isEnabled ?? false
@@ -1530,6 +1528,7 @@ struct LoyaltyAutomationsView: View {
         .loadState(isLoading: automations == nil && loadError == nil, hasContent: automations != nil, error: loadError) { await load() }
         .refreshable { await load() }
         .task { await load() }
+        .errorAlert($errorMessage)
     }
 
     private func load() async {
@@ -1552,6 +1551,7 @@ struct LoyaltyAutomationsView: View {
             try await api.toggleAutomation(type, isEnabled: value)
         } catch {
             automations = previous
+            errorMessage = t("tapMobile.automationDetail.errorSaveBody")
         }
         await load()
     }
@@ -1571,6 +1571,7 @@ struct LoyaltyAutomationDetailView: View {
     @State private var validDays = 0
     @State private var subject = ""
     @State private var hasLoaded = false
+    @State private var loadError: String?
     @State private var isSaving = false
     @State private var isSendingTest = false
     @State private var notice: (title: String, body: String)?
@@ -1655,7 +1656,7 @@ struct LoyaltyAutomationDetailView: View {
                 .accessibilityLabel(isSaving ? t("tapMobile.automationDetail.savingA11y") : t("tapMobile.automationDetail.saveA11y"))
             }
         }
-        .loadState(isLoading: !hasLoaded, hasContent: hasLoaded, error: nil) { await load() }
+        .loadState(isLoading: !hasLoaded && loadError == nil, hasContent: hasLoaded, error: loadError) { await load() }
         .task { if !hasLoaded { await load() } }
         .alert(notice?.title ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button(t("mobile.common.done"), role: .cancel) {}
@@ -1664,17 +1665,20 @@ struct LoyaltyAutomationDetailView: View {
     }
 
     private func load() async {
-        timing = automationType.timingDefault
-        validDays = automationType.validDaysDefault
-        subject = automationType.defaultSubject
-        if let match = (try? await api.automations())?.first(where: { $0.automationType == automationType.rawValue }) {
-            enabled = match.isEnabled
-            rewardText = match.rewardText ?? ""
-            timing = match.timingHours ?? timing
-            validDays = match.validDays ?? validDays
-            subject = match.subjectLine ?? automationType.defaultSubject
+        do {
+            let saved = try await api.automations().first { $0.automationType == automationType.rawValue }
+            enabled = saved?.isEnabled ?? false
+            rewardText = saved?.rewardText ?? ""
+            timing = saved?.timingHours ?? automationType.timingDefault
+            validDays = saved?.validDays ?? automationType.validDaysDefault
+            subject = saved?.subjectLine ?? automationType.defaultSubject
+            loadError = nil
+            hasLoaded = true
+        } catch is CancellationError {
+        } catch {
+            // Never show defaults here: saving them would replace the real settings.
+            loadError = error.localizedDescription
         }
-        hasLoaded = true
     }
 
     private func save() async {

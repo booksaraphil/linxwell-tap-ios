@@ -17,6 +17,12 @@ struct TapLocation: Decodable, Identifiable, Hashable {
 
     /// JSON uses `address_line1`, which `.convertFromSnakeCase` maps to `addressLine1`.
     var isCurrent: Bool { isPrimary ?? false }
+
+    /// The primary location, or the first when none is marked.
+    static func current(in locations: [TapLocation]) -> TapLocation? {
+        locations.first(where: \.isCurrent) ?? locations.first
+    }
+
     var countryOrDefault: String { country?.nilIfBlank ?? "United Kingdom" }
 
     var addressSummary: String {
@@ -37,13 +43,25 @@ struct LocationResponse: Decodable {
 /// API helpers for locations — ports `use-locations.ts`.
 extension APIClient {
     func fetchLocations() async throws -> [TapLocation] {
+        let (generation, revision) = (session.generation, session.locationRevision)
         let response: LocationsResponse = try await get("/api/locations")
-        return response.locations ?? []
+        let locations = response.locations ?? []
+        await MainActor.run {
+            // An answer from before a switch or sign-out must not bring the old location back.
+            guard session.generation == generation, session.locationRevision == revision else { return }
+            session.setCurrentLocation(TapLocation.current(in: locations)?.id)
+        }
+        return locations
     }
 
     /// PATCH `/api/locations/:id` switches the current location.
     func switchLocation(_ id: String) async throws {
+        let generation = session.generation
         try await send("/api/locations/\(id)", method: .patch)
+        await MainActor.run {
+            guard session.generation == generation else { return }
+            session.setCurrentLocation(id, switched: true)
+        }
     }
 }
 
