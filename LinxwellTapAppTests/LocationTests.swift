@@ -1,10 +1,11 @@
-import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import LinxwellTapApp
 
 /// In the same suite as the loyalty tests: they share its stub, so must not run alongside them.
 extension LoyaltyRequestTests {
-    nonisolated private static let full = #"""
+    nonisolated fileprivate static let full = #"""
     {"locations":[
       {"id":"a","name":"High Street","isPrimary":true,"businessId":"b1","businessName":"Nails","email":"hi@example.com",
        "telephone":null,"timezone":"Europe/London",
@@ -129,7 +130,7 @@ extension LoyaltyRequestTests {
         async let first = api.currentLocationId()
         async let second = api.currentLocationId()
         #expect(try await [first, second] == ["a", "a"])
-        #expect(LoyaltyStub.seen.count == 1)
+        #expect(LoyaltyStub.seen.map { "\($0.method) \($0.path)" } == ["GET /api/locations"])
     }
 
     private static func page(_ id: String) -> String {
@@ -212,5 +213,50 @@ extension LoyaltyRequestTests {
         var cards: [LocationStore.LoyaltyCard] = []
         for location in store.locations { cards.append(try await store.loyaltyCard(of: location)) }
         #expect(cards == [.shared, .own, .borrowed])
+    }
+
+    // MARK: On screen
+
+    nonisolated fileprivate static let single = #"""
+    {"locations":[{"id":"a","name":"High Street","isPrimary":true,"businessId":"b1","businessName":"Nails"}]}
+    """#
+
+    /// Really opens each screen: one missing an environment object crashes only when shown.
+    @Test(arguments: [LoyaltyRequestTests.single, LoyaltyRequestTests.full])
+    func switcherAndMyBusinessScreensOpen(locations: String) async throws {
+        serve(locations)
+        let store = LocationStore(api: api)
+        await store.load()
+        let router = AppRouter()
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        func show(_ view: some View) {
+            window.rootViewController = UIHostingController(rootView: view
+                .environment(session).environment(api).environment(store).environment(AuthManager(session: session))
+                .environment(FeatureManager()).environment(PermissionsManager()).environment(PageConfigStore())
+                .environment(PushNotificationManager()))
+            window.makeKeyAndVisible()
+        }
+        func waitUntil(_ isTrue: () -> Bool) async throws -> Bool {
+            for _ in 0..<100 where !isTrue() { try await Task.sleep(for: .milliseconds(100)) }
+            return isTrue()
+        }
+        defer { window.isHidden = true }
+
+        show(TabShell(router: router))
+        for tab in Tab.allCases {
+            router.selectedTab = tab
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        for route in [ProfileRoute.myBusiness, .business(id: "b1")] {
+            router.openProfile(route)
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        router.addLocation = AddLocationRequest()
+        #expect(try await waitUntil { window.rootViewController?.presentedViewController != nil })
+        try await Task.sleep(for: .milliseconds(500))
+
+        show(EditLocationSheet(location: try #require(store.locations.first)))
+        try await Task.sleep(for: .milliseconds(500))
     }
 }

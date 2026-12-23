@@ -237,6 +237,7 @@ final class APIClient {
 
     /// The current location's id, fetched once and then kept up to date by `fetchLocations`
     /// and `SessionStore.selectLocation`. Screens loading together share one request.
+    @MainActor
     func currentLocationId() async throws -> String {
         if let id = session.currentLocationId { return id }
         let request: Task<Void, Error>

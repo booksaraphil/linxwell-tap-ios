@@ -258,6 +258,7 @@ private struct AddLocationButton: View {
 
 /// What the user is changing on a My business screen.
 @Observable
+@MainActor
 private final class BusinessActions {
     struct Removal {
         let location: TapLocation

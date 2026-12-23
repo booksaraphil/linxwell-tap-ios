@@ -3,10 +3,14 @@ import SwiftUI
 /// Main tab navigator — 5 tabs matching the React Native app,
 /// plus the root-level scanner / device-pair / preview modals.
 struct TabShell: View {
-    @State private var router = AppRouter()
+    @State private var router: AppRouter
     @Environment(SessionStore.self) private var session
     @Environment(LocationStore.self) private var locations
     @Environment(\.scenePhase) private var scenePhase
+
+    init(router: AppRouter = AppRouter()) {
+        _router = State(initialValue: router)
+    }
 
     var body: some View {
         TabView(selection: $router.selectedTab) {
@@ -19,7 +23,6 @@ struct TabShell: View {
             }
         }
         .tint(Theme.brandBlue)
-        .environment(router)
         .fullScreenCover(isPresented: $router.isScannerPresented) {
             QRScannerView()
         }
@@ -55,6 +58,8 @@ struct TabShell: View {
         }
         .onChange(of: session.locationRevision) { _, _ in router.closeLocationScreens() }
         .onChange(of: session.generation) { _, _ in router.reset() }
+        // Last, so the sheets above get it too: without it, a sheet that uses the router crashes.
+        .environment(router)
     }
 }
 

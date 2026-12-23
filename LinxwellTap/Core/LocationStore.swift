@@ -166,6 +166,7 @@ private struct LoyaltySchemes: Decodable {
 extension APIClient {
     /// Also settles which location the app works in: the one saved on this phone if it still
     /// exists, otherwise the first.
+    @MainActor
     func fetchLocations() async throws -> [TapLocation] {
         let (generation, revision) = (session.generation, session.locationRevision)
         let response: LocationsResponse = try await get(APIRoutes.Locations.list)
@@ -184,6 +185,7 @@ extension APIClient {
 /// The account's businesses and locations, shared by the switcher and My business.
 /// The selected id itself lives in `SessionStore`, where every request can reach it.
 @Observable
+@MainActor
 final class LocationStore {
     /// What removing a location does to its loyalty card.
     enum LoyaltyCard {
