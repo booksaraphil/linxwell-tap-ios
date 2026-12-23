@@ -62,6 +62,8 @@ struct ServiceImportView: View {
     var targetMenuId: String?
 
     @Environment(APIClient.self) private var api
+    @Environment(SessionStore.self) private var session
+    @Environment(PageConfigStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     private enum Step { case upload, extracting, review, done }
@@ -76,6 +78,7 @@ struct ServiceImportView: View {
     @State private var error: String?
 
     private var selectedCount: Int { services.filter(\.selected).count }
+    private var hasUnsavedEdits: Bool { step == .extracting || step == .review }
 
     var body: some View {
         Group {
@@ -87,6 +90,7 @@ struct ServiceImportView: View {
             }
         }
         .navigationTitle(t("tapMobile.servicesImport.headerTitle"))
+        .tracksUnsavedEdits(hasUnsavedEdits)
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
@@ -241,11 +245,15 @@ struct ServiceImportView: View {
         isImporting = true
         defer { isImporting = false }
         do {
-            result = try await api.post("/api/services/import/confirm", body: ConfirmBody(services: selected.map {
+            let body = ConfirmBody(services: selected.map {
                 .init(name: $0.name, category: $0.category, priceFrom: $0.priceFrom, priceTo: $0.priceTo,
                       durationMinutes: $0.durationMinutes, description: $0.description)
-            }))
+            })
+            result = try await api.post("/api/services/import/confirm",
+                                        body: LocationScoped(locationId: try await api.currentLocationId(), body: body))
             step = .done
+            // Without the new menu, the next save would remove it.
+            await store.load(api: api, session: session, force: true)
         } catch {
             self.error = (error as? APIError)?.errorDescription ?? "Failed to import services."
         }

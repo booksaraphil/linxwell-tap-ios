@@ -8,11 +8,11 @@ struct TapProfileView: View {
     @Environment(AuthManager.self) private var auth
     @Environment(PushNotificationManager.self) private var push
     @Environment(PageConfigStore.self) private var pageConfig
+    @Environment(LocationStore.self) private var locations
     @Environment(AppRouter.self) private var router
     @Environment(\.openURL) private var openURL
 
     @State private var makeThingsRight = false
-    @State private var currentLocationName: String?
     @State private var confirmSignOut = false
     @State private var confirmDeleteLocation = false
     @State private var confirmGuestReset = false
@@ -55,14 +55,9 @@ struct TapProfileView: View {
             }
 
             Section(t("tapMobile.profile.sectionBusiness")) {
-                HStack {
-                    Label(currentLocationName ?? t("tapMobile.profile.myBusinessTitle"), systemImage: "storefront")
-                    Spacer()
-                    if !session.isGuest {
-                        Button { router.profilePath.append(.locations) } label: { Image(systemName: "plus.circle") }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(t("tapMobile.profile.addAnotherLocation"))
-                    }
+                NavigationLink(value: ProfileRoute.myBusiness) {
+                    linkLabel("storefront", locations.groups.count > 1
+                              ? "tapMobile.locationSwitcher.myBusinesses" : "tapMobile.profile.myBusinessTitle")
                 }
                 NavigationLink(value: ProfileRoute.team) {
                     Label {
@@ -135,18 +130,10 @@ struct TapProfileView: View {
             }
         }
         .navigationTitle(t("tapMobile.profile.headerTitle"))
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                LocationSwitcherMenu {
-                    await pageConfig.load(api: api, session: session, force: true)
-                    await loadLocationName()
-                }
-            }
-        }
+        .businessSwitcher()
         .onChange(of: pageConfig.experience?.settings?["makeThingsRight"]?.boolValue, initial: true) { _, value in
             makeThingsRight = value ?? false
         }
-        .task(id: session.tenantId) { await loadLocationName() }
         .confirmationDialog(t("tapMobile.profile.signOutTitle"), isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button(t("tapMobile.profile.signOutConfirm"), role: .destructive) {
                 Task { await auth.signOut(push: push, api: api) }
@@ -210,11 +197,6 @@ struct TapProfileView: View {
 
     private func open(_ string: String) {
         if let url = URL(string: string) { openURL(url) }
-    }
-
-    private func loadLocationName() async {
-        guard session.hasTenant else { currentLocationName = nil; return }
-        currentLocationName = (try? await api.fetchLocations())?.first(where: \.isCurrent)?.name
     }
 
     /// Saves `settings.makeThingsRight`, merging with existing settings; reverts on failure.

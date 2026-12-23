@@ -20,10 +20,10 @@ struct ProfileNavigationStack: View {
                         ExperiencesListView()
                     case .experienceLinks:
                         ExperienceLinksView()
-                    case .locations:
-                        LocationsView()
-                    case .addLocation:
-                        AddLocationView()
+                    case .myBusiness:
+                        MyBusinessView()
+                    case .business(let id):
+                        BusinessDetailView(groupId: id)
                     case .reviews:
                         ReviewsListView()
                     case .reviewDetail(let review):
@@ -52,8 +52,8 @@ enum ProfileRoute: Hashable {
     case deviceDetail(publicId: String)
     case experiences
     case experienceLinks
-    case locations
-    case addLocation
+    case myBusiness
+    case business(id: String)
     case reviews
     case reviewDetail(ReviewItem)
     case reviewInbox
@@ -62,4 +62,12 @@ enum ProfileRoute: Hashable {
     case team
     case support
     case wifi
+
+    /// Shows or edits the current location, so it can't stay open after a switch.
+    var belongsToLocation: Bool {
+        switch self {
+        case .design, .devices, .deviceDetail, .experiences, .experienceLinks, .reviews, .wifi: true
+        case .myBusiness, .business, .reviewDetail, .reviewInbox, .settings, .deleteAccount, .team, .support: false
+        }
+    }
 }

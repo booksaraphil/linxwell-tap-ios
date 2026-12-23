@@ -106,6 +106,7 @@ struct DesignEditorView: View {
             }
         }
         .onChange(of: store.experience?.id, initial: true) { _, _ in syncFromStore() }
+        .tracksUnsavedEdits(isDirty)
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .brandColour:

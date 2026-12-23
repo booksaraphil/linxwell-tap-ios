@@ -78,6 +78,7 @@ struct WifiSettingsView: View {
         .overlay { if store.response == nil { ProgressView().controlSize(.large) } }
         .task(id: store.experience?.id) { await load() }
         .onChange(of: form) { _, _ in tester.reset() }
+        .tracksUnsavedEdits(baseline != nil && form != baseline)
         .alert(t("tapMobile.wifi.savedTitle"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button(t("mobile.common.done"), role: .cancel) {}
         } message: { Text(notice ?? "") }

@@ -32,7 +32,12 @@ enum APIRoutes {
     enum Locations {
         static let list = "/api/locations"
         static func detail(_ id: String) -> String { "/api/locations/\(id)" }
-        static let createBusiness = "/api/businesses"
+    }
+
+    // MARK: - Businesses
+    enum Businesses {
+        static let list = "/api/businesses"
+        static func detail(_ id: String) -> String { "/api/businesses/\(id)" }
     }
 
     // MARK: - Loyalty
@@ -46,6 +51,7 @@ enum APIRoutes {
         static let segments = "/api/loyalty/segments"
         static let campaigns = "/api/loyalty/campaigns"
         static let automations = "/api/loyalty/automations"
+        static let schemes = "/api/loyalty/schemes"
     }
 
     // MARK: - Reviews

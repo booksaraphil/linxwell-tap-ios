@@ -6,6 +6,7 @@ struct LinxwellTapApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var session: SessionStore
     @State private var apiClient: APIClient
+    @State private var locations: LocationStore
     @State private var auth: AuthManager
     @State private var features = FeatureManager()
     @State private var permissions = PermissionsManager()
@@ -14,7 +15,9 @@ struct LinxwellTapApp: App {
     init() {
         let session = SessionStore()
         self._session = State(initialValue: session)
-        self._apiClient = State(initialValue: APIClient(session: session))
+        let api = APIClient(session: session)
+        self._apiClient = State(initialValue: api)
+        self._locations = State(initialValue: LocationStore(api: api))
         self._auth = State(initialValue: AuthManager(session: session))
     }
 
@@ -26,6 +29,7 @@ struct LinxwellTapApp: App {
                 RootView()
                     .environment(session)
                     .environment(apiClient)
+                    .environment(locations)
                     .environment(auth)
                     .environment(features)
                     .environment(permissions)

@@ -28,6 +28,7 @@ struct LoyaltyDashboardView: View {
             }
         }
         .navigationTitle(t("tapMobile.loyalty.headerTitle"))
+        .businessSwitcher()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showHowItWorks = true } label: { Image(systemName: "lightbulb") }
@@ -595,6 +596,7 @@ struct LoyaltyCustomerSettingsView: View {
     @Environment(APIClient.self) private var api
 
     @State private var segments = LoyaltySegments()
+    @State private var saved = LoyaltySegments()
     @State private var hasLoaded = false
     @State private var loadError: String?
     @State private var isSaving = false
@@ -636,6 +638,7 @@ struct LoyaltyCustomerSettingsView: View {
             .foregroundStyle(.secondary)
         }
         .navigationTitle(t("tapMobile.customerSettings.headerTitle"))
+        .tracksUnsavedEdits(segments != saved)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(isSaving ? t("tapMobile.customerSettings.saving") : t("tapMobile.customerSettings.save")) {
@@ -662,6 +665,7 @@ struct LoyaltyCustomerSettingsView: View {
         do {
             segments = try await api.loyaltySegments()
             if segments.venueType.isEmpty { segments.venueType = "other" }
+            saved = segments
             loadError = nil
             hasLoaded = true
         } catch is CancellationError {
@@ -674,7 +678,9 @@ struct LoyaltyCustomerSettingsView: View {
         isSaving = true
         defer { isSaving = false }
         do {
-            try await api.saveLoyaltySegments(segments)
+            let sent = segments
+            try await api.saveLoyaltySegments(sent)
+            saved = sent
             showSaved = true
         } catch {
             errorMessage = t("tapMobile.customerSettings.saveFailed")
@@ -977,6 +983,7 @@ struct LoyaltyRewardsView: View {
 
     @State private var programme: LoyaltyProgramme?
     @State private var draft = PassAppearanceDraft(nil, showNearby: nil, defaultBg: Color(hex: 0x2C50CA), defaultText: .white)
+    @State private var saved: PassAppearanceDraft?
     @State private var hasLoaded = false
     @State private var loadError: String?
     @State private var isPublishing = false
@@ -1013,6 +1020,7 @@ struct LoyaltyRewardsView: View {
             }
         }
         .navigationTitle(t("tapMobile.loyaltyRewards.headerTitle"))
+        .tracksUnsavedEdits(saved != nil && draft != saved)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(isPublishing ? t("tapMobile.loyaltyRewards.publishingButton") : t("tapMobile.loyaltyRewards.publishButton")) {
@@ -1046,6 +1054,7 @@ struct LoyaltyRewardsView: View {
             programme = try await api.loyaltyProgramme()
             draft = PassAppearanceDraft(programme?.passAppearance, showNearby: programme?.showNearby,
                                         defaultBg: Color(hex: 0x2C50CA), defaultText: .white)
+            saved = draft
             loadError = nil
             hasLoaded = true
         } catch is CancellationError {
@@ -1061,7 +1070,9 @@ struct LoyaltyRewardsView: View {
             var body = ProgrammeSaveBody(programme, isActive: true)
             body.showNearby = draft.showNearby
             body.passAppearance = draft.appearance
+            let sent = draft
             try await api.saveLoyaltyProgramme(body)
+            saved = sent
             showPublished = true
         } catch {
             errorMessage = t("tapMobile.loyaltyRewards.errorPublishBody")
@@ -1188,6 +1199,7 @@ struct LoyaltyStampCardView: View {
             }
         }
         .navigationTitle(t("tapMobile.stampCard.headerTitle"))
+        .tracksUnsavedEdits(isDirty)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(isSaving ? t("tapMobile.stampCard.savingButton") : t("tapMobile.stampCard.saveButton")) {
@@ -1565,11 +1577,20 @@ struct LoyaltyAutomationDetailView: View {
     @Environment(APIClient.self) private var api
     private static let rewardMax = 80
 
+    private struct Settings: Equatable {
+        var enabled: Bool, rewardText: String, timing: Int, validDays: Int, subject: String
+    }
+
+    private var settings: Settings {
+        Settings(enabled: enabled, rewardText: rewardText, timing: timing, validDays: validDays, subject: subject)
+    }
+
     @State private var enabled = false
     @State private var rewardText = ""
     @State private var timing = 0
     @State private var validDays = 0
     @State private var subject = ""
+    @State private var saved: Settings?
     @State private var hasLoaded = false
     @State private var loadError: String?
     @State private var isSaving = false
@@ -1647,6 +1668,7 @@ struct LoyaltyAutomationDetailView: View {
             }
         }
         .navigationTitle(t(automationType.titleKey))
+        .tracksUnsavedEdits(saved != nil && settings != saved)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(isSaving ? t("tapMobile.automationDetail.savingButton") : t("tapMobile.automationDetail.saveButton")) {
@@ -1666,12 +1688,13 @@ struct LoyaltyAutomationDetailView: View {
 
     private func load() async {
         do {
-            let saved = try await api.automations().first { $0.automationType == automationType.rawValue }
-            enabled = saved?.isEnabled ?? false
-            rewardText = saved?.rewardText ?? ""
-            timing = saved?.timingHours ?? automationType.timingDefault
-            validDays = saved?.validDays ?? automationType.validDaysDefault
-            subject = saved?.subjectLine ?? automationType.defaultSubject
+            let loaded = try await api.automations().first { $0.automationType == automationType.rawValue }
+            enabled = loaded?.isEnabled ?? false
+            rewardText = String((loaded?.rewardText ?? "").prefix(Self.rewardMax))
+            timing = loaded?.timingHours ?? automationType.timingDefault
+            validDays = loaded?.validDays ?? automationType.validDaysDefault
+            subject = loaded?.subjectLine ?? automationType.defaultSubject
+            saved = settings
             loadError = nil
             hasLoaded = true
         } catch is CancellationError {
@@ -1684,12 +1707,14 @@ struct LoyaltyAutomationDetailView: View {
     private func save() async {
         isSaving = true
         defer { isSaving = false }
+        let sent = settings
         do {
             try await api.saveAutomation(SaveAutomationBody(
                 automationType: automationType.rawValue, isEnabled: enabled,
                 timingHours: timing, validDays: validDays,
                 subjectLine: subject.nilIfBlank, rewardText: rewardText.nilIfBlank
             ))
+            saved = sent
             notice = (t("tapMobile.automationDetail.savedTitle"), t("tapMobile.automationDetail.savedBody"))
         } catch {
             errorMessage = t("tapMobile.automationDetail.errorSaveBody")

@@ -24,9 +24,14 @@ private struct DevicesResponse: Decodable { let devices: [DeviceItem] }
 private struct DeviceUpdateBody: Encodable { var name: String?; var locationLabel: String? }
 
 private extension APIClient {
+    /// The current location's Taps, plus any not given a location yet: they would otherwise
+    /// not be listed anywhere.
     func devices() async throws -> [DeviceItem] {
-        let response: DevicesResponse = try await get("/api/devices")
-        return response.devices
+        async let here: DevicesResponse = get(APIRoutes.Devices.list)
+        async let all: DevicesResponse = get("\(APIRoutes.Devices.list)?locationId=") // blank: every location
+        let (assigned, account) = try await (here.devices, all.devices)
+        let ids = Set(assigned.map(\.id))
+        return assigned + account.filter { $0.configured == false && !ids.contains($0.id) }
     }
 }
 

@@ -34,6 +34,7 @@ struct ReviewInboxView: View {
     @Environment(APIClient.self) private var api
     @Environment(SessionStore.self) private var session
 
+    @Environment(LocationStore.self) private var locations
     @State private var filter = "all"
     @State private var reviews: [ReviewItem] = []
     @State private var total = 0
@@ -53,7 +54,10 @@ struct ReviewInboxView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             } footer: {
-                Text(t("tapMobile.reviewsInbox.reviewCount", ["count": total]))
+                // The server can't filter reviews by location yet.
+                Text([t("tapMobile.reviewsInbox.reviewCount", ["count": total]),
+                      locations.locations.count > 1 ? t("tapMobile.team.locationLabel_all") : nil]
+                    .compactMap(\.self).joined(separator: " · "))
             }
             ForEach(reviews) { review in
                 NavigationLink(value: ProfileRoute.reviewDetail(review)) {
@@ -222,6 +226,7 @@ struct ExperiencesListView: View {
         }
         .environment(\.editMode, .constant(.active))
         .navigationTitle(t("tapMobile.experienceEditor.actionsSection", ["count": actions.count]))
+        .tracksUnsavedEdits(hasChanges)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(hasChanges)
         .toolbar {

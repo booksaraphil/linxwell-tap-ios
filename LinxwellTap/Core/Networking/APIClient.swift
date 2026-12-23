@@ -34,6 +34,7 @@ final class APIClient {
     @ObservationIgnored private let encoder = JSONEncoder()
     /// Cached CSRF token from `/api/csrf-token` (server cookie lives 24h).
     @ObservationIgnored private var csrfToken: String?
+    @ObservationIgnored private var locationRequest: (generation: Int, task: Task<Void, Error>)?
 
     init(session: SessionStore, baseURL: String = Configuration.apiBaseURL) {
         self.session = session
@@ -118,7 +119,7 @@ final class APIClient {
         isCSRFRetry: Bool = false
     ) async throws -> Data {
         // String concatenation (not appendingPathComponent) so `?query` survives.
-        let locationId = Self.needsLocation(path) ? try await currentLocationId() : nil
+        let locationId = try await locationId(for: path)
         guard let url = URL(string: baseURL + Self.scopedToLocation(path, locationId: locationId)) else {
             throw APIError.invalidURL(path)
         }
@@ -204,24 +205,50 @@ final class APIClient {
         return token
     }
 
-    /// Loyalty endpoints are location-scoped and reject requests without `locationId`
-    /// (`400 "locationId is required."`). Appended here once rather than in every loyalty
-    /// call; an explicit `locationId` wins. Saves also need it in the body: see `LocationScoped`.
+    /// Adds the current location to endpoints that belong to one, here once rather than in every
+    /// call; an explicit `locationId` wins. Loyalty rejects requests without it. The others would
+    /// answer for the primary location or the whole account instead. Loyalty saves also need it
+    /// in the body: see `LocationScoped`.
     static func scopedToLocation(_ path: String, locationId: String?) -> String {
         guard needsLocation(path), let locationId else { return path }
         let separator = path.contains("?") ? "&" : "?"
         return "\(path)\(separator)locationId=\(locationId.queryEncoded)"
     }
 
+    private static let locationLists: Set<String> = [
+        APIRoutes.PageConfig.config, APIRoutes.Feedback.list, APIRoutes.Devices.list,
+    ]
+
+    private static func isLoyalty(_ path: String) -> Bool { path.hasPrefix("/api/loyalty/") }
+
     private static func needsLocation(_ path: String) -> Bool {
-        path.hasPrefix("/api/loyalty/") && !path.contains("locationId=")
+        let endpoint = String(path.prefix { $0 != "?" })
+        return (isLoyalty(path) || locationLists.contains(endpoint)) && !path.contains("locationId=")
+    }
+
+    private func locationId(for path: String) async throws -> String? {
+        guard Self.needsLocation(path) else { return nil }
+        do {
+            return try await currentLocationId()
+        } catch APIError.noLocation where !Self.isLoyalty(path) {
+            return nil // a new account: page-config creates its first location
+        }
     }
 
     /// The current location's id, fetched once and then kept up to date by `fetchLocations`
-    /// and `switchLocation`.
+    /// and `SessionStore.selectLocation`. Screens loading together share one request.
     func currentLocationId() async throws -> String {
         if let id = session.currentLocationId { return id }
-        guard let id = TapLocation.current(in: try await fetchLocations())?.id else { throw APIError.noLocation }
+        let request: Task<Void, Error>
+        if let pending = locationRequest, pending.generation == session.generation {
+            request = pending.task
+        } else {
+            request = Task { _ = try await fetchLocations() }
+            locationRequest = (session.generation, request)
+        }
+        defer { if locationRequest?.task == request { locationRequest = nil } }
+        try await request.value
+        guard let id = session.currentLocationId else { throw APIError.noLocation }
         return id
     }
 

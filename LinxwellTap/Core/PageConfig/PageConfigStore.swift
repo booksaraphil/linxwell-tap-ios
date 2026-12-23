@@ -161,6 +161,8 @@ final class PageConfigStore {
     private(set) var response: PageConfigResponse?
     private(set) var isLoading = false
     private(set) var error: String?
+    /// Only the newest load may publish: an older one can belong to another location.
+    @ObservationIgnored private var loadID = 0
 
     var actions: [PageConfigAction] { response?.config.actions ?? [] }
     var experience: MappedExperience? { response?.experience }
@@ -171,6 +173,8 @@ final class PageConfigStore {
     }
 
     func clear() {
+        loadID += 1
+        isLoading = false
         response = nil
         error = nil
     }
@@ -180,21 +184,32 @@ final class PageConfigStore {
             clear()
             return
         }
-        if isLoading { return }
+        if isLoading && !force { return }
+        loadID += 1
+        let id = loadID
         isLoading = true
-        defer { isLoading = false }
+        defer { if loadID == id { isLoading = false } }
         do {
+            let loaded: PageConfigResponse
             if session.isGuest, let token = session.guestToken {
-                let guest = try await GuestSessionManager.getSession(token: token)
-                response = Self.map(guest)
+                loaded = Self.map(try await GuestSessionManager.getSession(token: token))
             } else {
-                response = try await api.getRaw("/api/tap/page-config")
+                loaded = try await api.getRaw(APIRoutes.PageConfig.config)
             }
+            guard loadID == id else { return }
+            response = loaded
             error = nil
         } catch is CancellationError {
         } catch {
+            guard loadID == id, !Task.isCancelled else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    /// Saves go to the location this page was loaded from, even if the user has since switched.
+    private func savePath() throws -> String {
+        guard let id = experience?.id.nilIfBlank else { throw APIError.noLocation }
+        return queryPath(APIRoutes.PageConfig.config, [("locationId", id)])
     }
 
     /// Saves the page's complete set of actions.
@@ -222,7 +237,7 @@ final class PageConfigStore {
         } else {
             var payload = payload
             payload.actions = payload.actions.map { PageConfigActionUpdate.deletingMissing($0, from: actions) }
-            try await api.send("/api/tap/page-config", method: .put, body: payload)
+            try await api.send(try savePath(), method: .put, body: payload)
         }
         await load(api: api, session: session, force: true)
     }
@@ -243,7 +258,7 @@ final class PageConfigStore {
             }
             try await GuestSessionManager.updateSession(token: token, update: guestUpdate)
         } else {
-            try await api.send("/api/tap/page-config", method: .put, body: branding)
+            try await api.send(try savePath(), method: .put, body: branding)
         }
         await load(api: api, session: session, force: true)
     }
@@ -268,7 +283,7 @@ final class PageConfigStore {
         try await api.send(APIRoutes.Locations.detail(locationId), method: .put, body: body)
         await load(api: api, session: session, force: true)
         // Going open replaces the action, so point the page's main button at the new one.
-        if wasPrimary, let id = action(ofType: "wifi")?.id, id != existing?.id {
+        if wasPrimary, experience?.id == locationId, let id = action(ofType: "wifi")?.id, id != existing?.id {
             try await update(PageConfigUpdate(primaryActionId: id), api: api, session: session)
         }
     }

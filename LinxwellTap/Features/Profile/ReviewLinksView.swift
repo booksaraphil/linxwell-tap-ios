@@ -59,6 +59,7 @@ struct ReviewsListView: View {
         .sheet(isPresented: $showGetLink) { GetReviewLinkSheet() }
         .overlay { if store.response == nil { ProgressView().controlSize(.large) } }
         .onChange(of: store.experience?.id, initial: true) { _, _ in syncFromStore() }
+        .tracksUnsavedEdits(baseline != nil && links != baseline)
         .task(id: session.tenantId) {
             guard session.hasTenant else { return }
             reviewCount = (try? await api.reviews(filter: "all", limit: 1))?.total ?? 0

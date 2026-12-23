@@ -221,20 +221,19 @@ struct ShopCheckoutView: View {
 
     // MARK: Actions
 
-    /// Pre-fills the delivery address from the business's primary location.
+    /// Pre-fills the delivery address from the location in use.
     private func prefillAddress() async {
         guard !didPrefill else { return }
         didPrefill = true
-        guard let response: LocationsResponse = try? await api.get("/api/locations"),
-              let locations = response.locations,
-              let location = locations.first(where: \.isCurrent) ?? locations.first,
+        guard let locations = try? await api.fetchLocations(),
+              let location = locations.first(where: { $0.id == api.session.currentLocationId }) ?? locations.first,
               address == ShippingForm() // don't overwrite anything the user has typed
         else { return }
         address.name = location.name
-        address.line1 = location.addressLine1 ?? ""
-        address.line2 = location.addressLine2 ?? ""
-        address.city = location.city ?? ""
-        address.postcode = location.postcode ?? ""
+        address.line1 = location.address?.line1 ?? ""
+        address.line2 = location.address?.line2 ?? ""
+        address.city = location.address?.city ?? ""
+        address.postcode = location.address?.postcode ?? ""
     }
 
     private func continueToPayment() async {

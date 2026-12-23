@@ -125,11 +125,9 @@ struct FeedbackListView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle(t("tapMobile.feedback.headerTitle"))
+        .businessSwitcher()
         .searchable(text: $searchText, prompt: t("tapMobile.feedback.searchPlaceholder"))
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                LocationSwitcherMenu { await load() }
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showHowItWorks = true } label: {
                     Image(systemName: "lightbulb")
@@ -661,7 +659,9 @@ struct FeedbackInsightsView: View {
         isSending = true
         defer { isSending = false }
         do {
-            let reply: InsightsReply = try await api.post("/api/feedback/insights", body: InsightsPromptBody(prompt: prompt))
+            let reply: InsightsReply = try await api.post(APIRoutes.Feedback.insights, body: LocationScoped(
+                locationId: try await api.currentLocationId(), body: InsightsPromptBody(prompt: prompt)
+            ))
             messages.append(Message(isUser: false, content: reply.response))
         } catch {
             messages.append(Message(isUser: false, content: t("tapMobile.feedbackInsights.errorResponse")))

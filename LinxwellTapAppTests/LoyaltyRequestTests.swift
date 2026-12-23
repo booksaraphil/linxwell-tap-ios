@@ -3,7 +3,7 @@ import Testing
 @testable import LinxwellTapApp
 
 /// Answers requests to `loyalty.test` inside the app, so nothing reaches a network.
-private final class LoyaltyStub: URLProtocol {
+final class LoyaltyStub: URLProtocol {
     struct Seen { let method: String; let path: String; let query: String?; let body: NSDictionary? }
     typealias Reply = (status: Int, json: String)
     private static let lock = NSLock()
@@ -48,12 +48,15 @@ private final class LoyaltyStub: URLProtocol {
 @MainActor
 @Suite(.serialized)
 final class LoyaltyRequestTests {
-    private let session = SessionStore()
-    private let api: APIClient
-    private static let locations = #"{"locations":[{"id":"loc-1","name":"One","isPrimary":false},{"id":"loc-2","name":"Two","isPrimary":true}]}"#
+    let session = SessionStore(defaults: LoyaltyRequestTests.defaults)
+    let api: APIClient
+    /// Not the app's own settings.
+    static let defaults = UserDefaults(suiteName: "location-tests")!
+    private static let locations = #"{"locations":[{"id":"loc-2","name":"Two","isPrimary":true},{"id":"loc-1","name":"One","isPrimary":false}]}"#
 
     init() {
         URLProtocol.registerClass(LoyaltyStub.self)
+        Self.defaults.removePersistentDomain(forName: "location-tests")
         session.setClerkTokenProvider { _ in "jwt" }
         session.setSession(userId: "user-1", tenantId: "tenant", role: .owner, onboardingComplete: true)
         api = APIClient(session: session, baseURL: "https://loyalty.test")
@@ -72,15 +75,15 @@ final class LoyaltyRequestTests {
     }
 
     /// `/api/locations` always answers with the two locations; the rest is up to the test.
-    private func reply(_ answer: @escaping (LoyaltyStub.Seen) -> LoyaltyStub.Reply) {
+    func reply(_ answer: @escaping (LoyaltyStub.Seen) -> LoyaltyStub.Reply) {
         LoyaltyStub.reset { $0.path == "/api/locations" ? (200, Self.locations) : answer($0) }
     }
 
-    private var sent: [LoyaltyStub.Seen] { LoyaltyStub.seen.filter { $0.path != "/api/locations" } }
+    var sent: [LoyaltyStub.Seen] { LoyaltyStub.seen.filter { !($0.path == "/api/locations" && $0.method == "GET") } }
 
     // MARK: Location
 
-    @Test func readsUseThePrimaryLocationNotTheTenant() async throws {
+    @Test func readsUseTheFirstLocationNotTheTenant() async throws {
         reply { _ in (200, #"{"programme":null}"#) }
         _ = try await api.loyaltyProgramme()
         _ = try await api.loyaltyProgramme()
@@ -108,17 +111,10 @@ final class LoyaltyRequestTests {
         reply { _ in (200, #"{"programme":null}"#) }
         _ = try await api.loyaltyProgramme()
         let revision = session.locationRevision
-        try await api.switchLocation("loc-1")
+        session.selectLocation("loc-1")
         _ = try await api.loyaltyProgramme()
         #expect(sent.last?.query == "locationId=loc-1")
         #expect(session.locationRevision == revision + 1)
-    }
-
-    @Test func failedSwitchKeepsTheLocation() async throws {
-        _ = try await api.fetchLocations()
-        reply { _ in (500, "{}") }
-        await #expect(throws: APIError.self) { try await api.switchLocation("loc-1") }
-        #expect(session.currentLocationId == "loc-2")
     }
 
     @Test func signingOutOrChangingUserForgetsTheLocation() async throws {

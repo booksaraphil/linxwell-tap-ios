@@ -104,6 +104,7 @@ struct ShopProductsView: View {
             }
         }
         .navigationTitle(t("tapMobile.shop.headerTitle"))
+        .businessSwitcher()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: ShopRoute.orders) { Image(systemName: "doc.text") }

@@ -5,6 +5,8 @@ import SwiftUI
 struct TabShell: View {
     @State private var router = AppRouter()
     @Environment(SessionStore.self) private var session
+    @Environment(LocationStore.self) private var locations
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $router.selectedTab) {
@@ -27,7 +29,40 @@ struct TabShell: View {
         .sheet(isPresented: $router.isPreviewPresented) {
             PagePreviewView()
         }
+        .sheet(item: $router.addLocation, onDismiss: openCreatedLocation) { request in
+            AddLocationSheet(businessId: request.businessId)
+        }
+        .confirmationDialog(
+            t("tapMobile.businessSwitcher.unsavedTitle", default: "Switch location?"),
+            isPresented: Binding(get: { router.pendingLocationId != nil }, set: { if !$0 { router.pendingLocationId = nil } }),
+            titleVisibility: .visible, presenting: router.pendingLocationId
+        ) { id in
+            Button(t("tapMobile.businessSwitcher.unsavedConfirm", default: "Discard changes and switch"), role: .destructive) {
+                session.selectLocation(id)
+            }
+            Button(t("mobile.common.cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(t("tapMobile.businessSwitcher.unsavedBody", default: "You have unsaved changes. They will be lost if you switch."))
+        }
+        .sensoryFeedback(.selection, trigger: session.locationRevision) { _, _ in session.currentLocationId != nil }
+        .task(id: "\(session.tenantId ?? "")|\(session.guestToken ?? "")") {
+            locations.clear()
+            await locations.load()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, locations.hasLoaded else { return }
+            Task { await locations.load() }
+        }
+        .onChange(of: session.locationRevision) { _, _ in router.closeLocationScreens() }
         .onChange(of: session.generation) { _, _ in router.reset() }
+    }
+}
+
+private extension TabShell {
+    func openCreatedLocation() {
+        guard let id = router.createdLocationId else { return }
+        router.createdLocationId = nil
+        router.switchLocation(to: id, session: session)
     }
 }
 

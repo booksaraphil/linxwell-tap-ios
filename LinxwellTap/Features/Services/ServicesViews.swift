@@ -187,6 +187,7 @@ struct ServicesListView: View {
             }
         }
         .navigationTitle(t("tapMobile.services.headerTitle"))
+        .businessSwitcher()
         .overlay {
             if menus.isEmpty && store.response != nil {
                 ContentUnavailableView {
@@ -205,9 +206,6 @@ struct ServicesListView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                LocationSwitcherMenu { await store.load(api: api, session: session, force: true) }
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showHowItWorks = true } label: { Image(systemName: "lightbulb") }
                     .accessibilityLabel(t("tapMobile.services.howItWorksAccessibility"))
@@ -446,6 +444,7 @@ struct ServiceMenuDetailView: View {
         .navigationTitle(name.isEmpty ? "" : name)
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: menu?.id, initial: true) { _, _ in loadFromStore() }
+        .tracksUnsavedEdits(dirty)
         .errorAlert($errorMessage)
     }
 

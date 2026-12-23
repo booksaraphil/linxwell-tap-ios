@@ -34,11 +34,37 @@ final class SessionStore {
 
     // MARK: - Current location
 
-    /// The primary `tap_locations` id. Not the same thing as `tenantId`.
+    /// The `tap_locations` id the app is working in. Not the same thing as `tenantId`.
+    /// Chosen on this phone only: making it the account's primary location would change what
+    /// customers see on Taps that have no location.
     /// Nil until locations are first fetched (see `APIClient.currentLocationId()`).
     private(set) var currentLocationId: String?
     /// Bumped when the current location changes, so screens holding the old one's data can reset.
     private(set) var locationRevision = 0
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    private var savedLocationKey: String? {
+        if let userId { return "selectedLocation.\(userId)" }
+        return guestToken == nil ? nil : "selectedLocation.guest"
+    }
+
+    /// The location last picked on this phone by this user.
+    var savedLocationId: String? { savedLocationKey.flatMap { defaults.string(forKey: $0) } }
+
+    /// The user picked this location: use it now and after a relaunch.
+    func selectLocation(_ id: String) {
+        if let savedLocationKey { defaults.set(id, forKey: savedLocationKey) }
+        setCurrentLocation(id, switched: true)
+    }
+
+    private func forgetSavedLocation() {
+        if let savedLocationKey { defaults.removeObject(forKey: savedLocationKey) }
+    }
 
     /// `switched`: the user picked this location, so even a first known value is a change.
     func setCurrentLocation(_ id: String?, switched: Bool = false) {
@@ -55,6 +81,9 @@ final class SessionStore {
 
     /// Mirrors the RN hooks' `enabled: !!tenantId` — tenant-scoped queries only run when true.
     var hasTenant: Bool { tenantId != nil }
+
+    /// Locations can be read by accounts and by guests.
+    var canLoadLocations: Bool { hasTenant || (isGuest && guestToken != nil) }
 
     // MARK: - Clerk token provider (set by auth layer)
 
@@ -96,6 +125,7 @@ final class SessionStore {
 
     func clearSession() {
         generation += 1
+        forgetSavedLocation()
         setCurrentLocation(nil)
         self.isSignedIn = false
         self.userId = nil
@@ -120,6 +150,8 @@ final class SessionStore {
     }
 
     func clearGuestSession() {
+        forgetSavedLocation()
+        setCurrentLocation(nil)
         self.isGuest = false
         self.guestToken = nil
         self.guestWorkspaceId = nil

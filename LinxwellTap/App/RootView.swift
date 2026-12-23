@@ -39,7 +39,8 @@ struct RootView: View {
             await permissions.load(session: session, supabase: nil)
             await push.requestPermissionAndRegister()
         }
-        .task(id: "\(session.tenantId ?? "")|\(session.guestToken ?? "")") {
+        .task(id: "\(session.tenantId ?? "")|\(session.guestToken ?? "")|\(session.locationRevision)") {
+            pageConfig.clear() // the page belongs to one location
             await pageConfig.load(api: api, session: session)
         }
         .onChange(of: push.deviceToken) { _, _ in

@@ -33,9 +33,6 @@ struct LoyaltyNavigationStack: View {
                     }
                 }
         }
-        // Everything here belongs to one location. Close it on a switch, or a form left
-        // open would save the old location's settings onto the new one.
-        .onChange(of: session.locationRevision) { router.loyaltyPath = [] }
     }
 }
 
