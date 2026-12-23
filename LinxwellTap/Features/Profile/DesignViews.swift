@@ -46,6 +46,7 @@ struct DesignEditorView: View {
     @Environment(APIClient.self) private var api
     @Environment(SessionStore.self) private var session
     @Environment(PageConfigStore.self) private var store
+    @Environment(PageLiveStore.self) private var pageLive
     @Environment(\.openURL) private var openURL
 
     private struct Draft: Equatable {
@@ -74,6 +75,7 @@ struct DesignEditorView: View {
     @State private var editingField: TextField?
     @State private var fieldText = ""
     @State private var isSaving = false
+    @State private var isOpening = false
     @State private var notice: String?
     @State private var errorMessage: String?
 
@@ -157,6 +159,9 @@ struct DesignEditorView: View {
                 VStack(spacing: 16) {
                     row(t("tapMobile.design.brandColourLabel"), t("tapMobile.design.brandColourDesc"), opens: .brandColour) {
                         Image(systemName: "paintbrush.fill")
+                            .foregroundStyle(brandIconColor)
+                            .frame(width: 40, height: 40)
+                            .background(Color(hexString: draft.brandColor) ?? .clear, in: Circle())
                     }
                     row(t("tapMobile.design.styleLabel"), LandingFontStyle(value: draft.backgroundStyle).label, opens: .style) {
                         Text(verbatim: "Aa").fontWeight(.semibold)
@@ -180,7 +185,7 @@ struct DesignEditorView: View {
                 .padding(.top, 8)
 
                 if let url = LandingPage.previewURL(experienceId: store.experience?.id, isGuest: session.isGuest) {
-                    Button { openURL(url) } label: {
+                    Button { Task { await openPage(orElse: url) } } label: {
                         Label(t("tapMobile.design.tryLandingPageButton"), systemImage: "rectangle.portrait.and.arrow.right")
                             .font(.headline)
                             .foregroundStyle(.white)
@@ -189,12 +194,31 @@ struct DesignEditorView: View {
                             .background(Theme.brandBlue, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .disabled(isOpening)
                     .padding(.vertical, 8)
                     .accessibilityLabel(t("tapMobile.design.tryLandingPageAccessibility"))
+                    if isDirty {
+                        Text(t("tapMobile.design.unsavedHint", default: "Save first to see your latest changes there."))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(.vertical, 12)
         }
+    }
+
+    /// Readable on the chosen colour.
+    private var brandIconColor: Color {
+        guard Color(hexString: draft.brandColor) != nil else { return .secondary }
+        return LandingPage.isDark(hex: draft.brandColor) ? .white : Color(hex: 0x1A2B38)
+    }
+
+    /// The live page, or a new preview link: the older link needs the owner signed in on the web.
+    private func openPage(orElse url: URL) async {
+        isOpening = true
+        defer { isOpening = false }
+        openURL((try? await pageLive.refresh())?.viewURL() ?? url)
     }
 
     private func row(_ title: String, _ subtitle: String, opens target: EditorSheet,
@@ -253,10 +277,14 @@ struct DesignEditorView: View {
     }
 
     private func save() async {
+        // An untouched title is the location's name: leave it unset, so renaming still changes the page.
+        let title = draft.title.nilIfBlank
         var branding = BrandingSave(
-            brandColor: draft.brandColor, tagline: draft.tagline.nilIfBlank, title: draft.title.nilIfBlank,
+            brandColor: draft.brandColor, tagline: draft.tagline.nilIfBlank,
+            title: title == store.experience?.name ? nil : title,
             logoUrl: draft.logoUrl, coverUrl: draft.coverUrl,
-            backgroundStyle: draft.backgroundStyle, buttonTint: draft.buttonTint
+            // Older styles ("dark", "gradient") would hide the brand colour on the live page.
+            backgroundStyle: LandingFontStyle(value: draft.backgroundStyle).rawValue, buttonTint: draft.buttonTint
         )
         if draft.buttonOrder != baseline?.buttonOrder {
             let buttons = buttons
@@ -271,7 +299,7 @@ struct DesignEditorView: View {
             syncFromStore()
             notice = t("tapMobile.design.savedBody")
         } catch {
-            errorMessage = t("tapMobile.design.errorBody")
+            errorMessage = PageSaveError.message(for: error, otherwise: "tapMobile.design.errorBody")
         }
     }
 }

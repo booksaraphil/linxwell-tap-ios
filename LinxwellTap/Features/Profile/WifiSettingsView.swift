@@ -271,7 +271,7 @@ struct WifiSettingsView: View {
             baseline = form
             notice = t("tapMobile.wifi.savedBody")
         } catch {
-            errorMessage = t("tapMobile.wifi.errorSaveBody")
+            errorMessage = PageSaveError.message(for: error, otherwise: "tapMobile.wifi.errorSaveBody")
         }
     }
 }

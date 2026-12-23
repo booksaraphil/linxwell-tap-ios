@@ -70,7 +70,19 @@ enum LandingPage {
     private static func visible(_ actions: [PageConfigAction]) -> [PageConfigAction] {
         var seen = Set<String>()
         return sorted(actions).filter { action in
-            action.isEnabled && !isUnpublishedMenu(action) && seen.insert(action.actionType).inserted
+            action.isEnabled && isSetUp(action) && !isUnpublishedMenu(action) && seen.insert(action.actionType).inserted
+        }
+    }
+
+    /// The live page leaves out buttons that have nowhere to go (web `isActionConfigured`).
+    private static func isSetUp(_ action: PageConfigAction) -> Bool {
+        let hasURL = action.url?.nilIfBlank != nil
+        func text(_ key: String) -> String? { action.metadata?[key]?.stringValue?.nilIfBlank }
+        switch action.actionType {
+        case "review", "website", "custom_link", "custom_url": return hasURL
+        case "book": return hasURL || text("source") == "linxwell" || (text("source") == "custom" && text("customUrl") != nil)
+        case "wifi": return text("ssid") != nil && text("security") != nil
+        default: return true
         }
     }
 

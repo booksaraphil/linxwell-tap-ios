@@ -9,13 +9,16 @@ struct LandingPageTests {
                          isEnabled: enabled, icon: "icon-\(type)", metadata: metadata)
     }
 
+    private let wifi: JSONValue = ["ssid": "Salon", "security": "WPA"]
+
     private func menu(_ status: String) -> JSONValue { ["menus": .array([["status": .string(status)]])] }
 
     @Test func buttonsAreWhatCustomersSee() {
         let actions = [
-            action("wifi", 4), action("loyalty", 1), action("feedback", 2, enabled: false),
+            action("wifi", 4, metadata: wifi), action("loyalty", 1), action("feedback", 2, enabled: false),
+            action("review", 0), // switched on, but without a link yet
             action("instagram", 0, url: "https://instagram.com/x"), action("facebook", 5),
-            action("custom_link", 3, id: "first"), action("custom_link", 6, id: "second"),
+            action("custom_link", 3, id: "first", url: "https://a.test"), action("custom_link", 6, id: "second", url: "https://b.test"),
         ]
         #expect(LandingPage.buttons(actions, primaryActionId: nil).map(\.id) == ["loyalty", "first", "wifi"])
         #expect(LandingPage.buttons(actions, primaryActionId: "wifi").map(\.id) == ["wifi", "loyalty", "first"])
@@ -29,7 +32,7 @@ struct LandingPageTests {
     }
 
     @Test func reorderingKeepsEveryActionAndRenumbers() {
-        let actions = [action("loyalty", 0), action("instagram", 1), action("wifi", 2), action("feedback", 2, enabled: false), action("book", 7)]
+        let actions = [action("loyalty", 0), action("instagram", 1), action("wifi", 2, metadata: wifi), action("feedback", 2, enabled: false), action("book", 7, url: "https://b.test")]
         let buttons = LandingPage.sort(LandingPage.buttons(actions, primaryActionId: nil), by: ["book", "loyalty", "wifi"])
         let result = LandingPage.applying(buttons, to: actions)
         #expect(result.map(\.id) == ["book", "instagram", "loyalty", "feedback", "wifi"])

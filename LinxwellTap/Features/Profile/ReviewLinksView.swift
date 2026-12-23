@@ -223,7 +223,7 @@ struct ReviewsListView: View {
             syncFromStore()
             notice = t("tapMobile.reviews.savedBody")
         } catch {
-            errorMessage = t("tapMobile.reviews.errorBody")
+            errorMessage = PageSaveError.message(for: error, otherwise: "tapMobile.reviews.errorBody")
         }
     }
 

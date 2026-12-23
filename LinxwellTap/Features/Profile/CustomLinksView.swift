@@ -188,7 +188,7 @@ struct ExperienceLinksView: View {
 
     private func apply(_ updated: [LinkItem], error key: String) {
         Task {
-            do { try await persist(updated) } catch { errorMessage = t(key) }
+            do { try await persist(updated) } catch { errorMessage = PageSaveError.message(for: error, otherwise: key) }
         }
     }
 
@@ -297,7 +297,7 @@ private struct LinkEditorSheet: View {
             try await onSave(saved)
             dismiss()
         } catch {
-            errorMessage = t("tapMobile.customLinks.errorSave")
+            errorMessage = PageSaveError.message(for: error, otherwise: "tapMobile.customLinks.errorSave")
         }
     }
 }

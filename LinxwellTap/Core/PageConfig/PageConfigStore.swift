@@ -92,6 +92,14 @@ struct PageConfigActionUpdate: Encodable {
         self.metadata = metadata ?? action.metadata
     }
 
+    /// Whether the page read back after saving has this action as it was sent.
+    func isKept(in saved: [PageConfigAction]) -> Bool {
+        saved.contains {
+            (id == nil || $0.id == id) && $0.actionType == actionType && $0.label == label && $0.sortOrder == sortOrder
+                && $0.isEnabled == isEnabled && $0.url?.nilIfBlank == url?.nilIfBlank
+        }
+    }
+
     /// `updates` plus a deletion for each of `current` they leave out.
     static func deletingMissing(_ updates: [PageConfigActionUpdate], from current: [PageConfigAction]) -> [PageConfigActionUpdate] {
         let kept = Set(updates.compactMap(\.id))
@@ -145,6 +153,39 @@ struct BrandingSave: Encodable {
         try c.encode(buttonTint, forKey: .buttonTint)
         try c.encodeIfPresent(actions, forKey: .actions)
         try c.encodeIfPresent(primaryActionId, forKey: .primaryActionId)
+    }
+}
+
+extension BrandingSave {
+    /// Whether the page read back after saving matches what was sent.
+    func isKept(in saved: MappedExperience) -> Bool {
+        saved.brandColor?.nilIfBlank == brandColor && saved.tagline?.nilIfBlank == tagline
+            // Without a title the server answers with the location's name.
+            && (title == nil || saved.title == title)
+            && saved.logoUrl?.nilIfBlank == logoUrl && saved.coverUrl?.nilIfBlank == coverUrl
+            && saved.backgroundStyle == backgroundStyle && saved.buttonTint == buttonTint
+    }
+}
+
+enum PageSaveError: LocalizedError {
+    /// Sent, but the page couldn't be read back.
+    case unconfirmed
+    /// The server said yes but kept something else.
+    case notKept
+
+    var errorDescription: String? {
+        switch self {
+        case .unconfirmed:
+            t("tapMobile.pageSave.unconfirmed",
+              default: "Your changes were sent, but the app couldn't check that they were saved. Check your connection, then open this page again.")
+        case .notKept:
+            t("tapMobile.pageSave.notKept", default: "Some of your changes weren't saved. Please try again.")
+        }
+    }
+
+    /// This error's own message, or the screen's usual one for any other error.
+    static func message(for error: Error, otherwise key: String) -> String {
+        (error as? PageSaveError)?.errorDescription ?? t(key)
     }
 }
 
@@ -219,6 +260,7 @@ final class PageConfigStore {
 
     /// Sends an update, then refetches. `actions` is the complete set: any left out are deleted.
     func update(_ payload: PageConfigUpdate, api: APIClient, session: SessionStore) async throws {
+        let sent = payload.actions
         if session.isGuest, let token = session.guestToken {
             var guestUpdate = GuestSessionUpdate()
             var branding: [String: JSONValue] = [:]
@@ -239,7 +281,9 @@ final class PageConfigStore {
             payload.actions = payload.actions.map { PageConfigActionUpdate.deletingMissing($0, from: actions) }
             try await api.send(try savePath(), method: .put, body: payload)
         }
-        await load(api: api, session: session, force: true)
+        try await confirm(api: api, session: session) { saved in
+            (sent ?? []).allSatisfy { $0.isKept(in: saved.config.actions) }
+        }
     }
 
     /// Saves landing-page branding (use-tap-branding.ts). Unlike `update`, empty
@@ -260,7 +304,21 @@ final class PageConfigStore {
         } else {
             try await api.send(try savePath(), method: .put, body: branding)
         }
+        try await confirm(api: api, session: session) { saved in
+            branding.isKept(in: saved.experience) && (branding.actions ?? []).allSatisfy { $0.isKept(in: saved.config.actions) }
+        }
+    }
+
+    /// Reads the page back after a save. The server answers "saved" even when its database
+    /// refused a change, so what it returns is compared with what was sent.
+    private func confirm(api: APIClient, session: SessionStore, _ isKept: (PageConfigResponse) -> Bool = { _ in true }) async throws {
+        let id = experience?.id
         await load(api: api, session: session, force: true)
+        if error != nil { await load(api: api, session: session, force: true) }
+        guard error == nil else { throw PageSaveError.unconfirmed }
+        // The user may have switched location meanwhile.
+        guard let response, response.experience.id == id else { return }
+        guard isKept(response) else { throw PageSaveError.notKept }
     }
 
     /// Saves guest Wi-Fi so customers' phones get it (see `WifiSave`), then refetches.
@@ -281,7 +339,7 @@ final class PageConfigStore {
         let wasPrimary = existing != nil && existing?.id == primaryActionId
         let body = WifiSave(details, replacing: existing, wasOpen: wasOpen, nextSortOrder: nextSortOrder)
         try await api.send(APIRoutes.Locations.detail(locationId), method: .put, body: body)
-        await load(api: api, session: session, force: true)
+        try await confirm(api: api, session: session)
         // Going open replaces the action, so point the page's main button at the new one.
         if wasPrimary, experience?.id == locationId, let id = action(ofType: "wifi")?.id, id != existing?.id {
             try await update(PageConfigUpdate(primaryActionId: id), api: api, session: session)
