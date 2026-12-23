@@ -2,6 +2,8 @@ import SwiftUI
 
 // MARK: - Models (ports use-tap-shop.ts)
 
+/// A product. Stands come with `variants` (their bases) and are bought as one of those: buying the
+/// stand's own key as well would charge twice.
 struct ShopProduct: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
@@ -9,12 +11,61 @@ struct ShopProduct: Decodable, Identifiable, Hashable {
     let priceCents: Int
     let currency: String?
     let imageUrl: String?
-    let category: String?
-    /// Stripe price lookup key — checkout identifies products by this, not `id`.
-    /// Products without one can't be purchased (web disables them too).
+    /// Stripe price lookup key: checkout identifies products by this, not `id`.
     let lookupKey: String?
+    let variants: [ShopVariant]?
 
-    var currencyCode: String { currency ?? "gbp" }
+    var bases: [ShopVariant] { variants ?? [] }
+
+    /// Bases by style, in the shop's order: "Wood Flat" has "Natural" and "Walnut".
+    var styles: [(name: String, bases: [ShopVariant])] {
+        var styles: [(name: String, bases: [ShopVariant])] = []
+        for base in bases {
+            if let index = styles.firstIndex(where: { $0.name == base.style }) {
+                styles[index].bases.append(base)
+            } else {
+                styles.append((base.style, [base]))
+            }
+        }
+        return styles
+    }
+
+    /// What goes in the cart, or nil if it can't be bought.
+    func cartLine(base: ShopVariant?) -> ShopCartLine? {
+        guard let key = bases.isEmpty ? lookupKey : base?.lookupKey else { return nil }
+        return ShopCartLine(lookupKey: key, name: name, option: base?.name, priceCents: base?.priceCents ?? priceCents,
+                            imageUrl: Self.photoURL(base?.imageUrl ?? imageUrl), stock: base?.stock)
+    }
+
+    var cartLines: [ShopCartLine] {
+        bases.isEmpty ? [cartLine(base: nil)].compactMap { $0 } : bases.compactMap { cartLine(base: $0) }
+    }
+
+    var photoURL: String? { Self.photoURL(imageUrl) }
+
+    /// The shop sends paths such as `/tap/stand.png`.
+    private static func photoURL(_ path: String?) -> String? {
+        guard let path = path?.nilIfBlank else { return nil }
+        return path.hasPrefix("/") ? Configuration.tapWebURL + path : path
+    }
+}
+
+/// A stand's base, such as "Wood Flat — Walnut". Its price is the whole stand's.
+struct ShopVariant: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let description: String?
+    let priceCents: Int
+    let imageUrl: String?
+    let lookupKey: String?
+    /// Nil when stock isn't tracked.
+    let stockQuantity: Int?
+    let inStock: Bool
+
+    var stock: Int? { inStock ? stockQuantity : 0 }
+    var style: String { nameParts.first ?? name }
+    var finish: String { nameParts.count > 1 ? nameParts[1] : name }
+    private var nameParts: [String] { name.components(separatedBy: "—").map(\.trimmed) }
 }
 
 struct ShopOrder: Decodable, Identifiable, Hashable {
@@ -51,33 +102,20 @@ struct ShopOrder: Decodable, Identifiable, Hashable {
 private struct ProductsResponse: Decodable { let products: [ShopProduct] }
 private struct OrdersResponse: Decodable { let orders: [ShopOrder] }
 
-/// Server rejects quantities outside 1–20 per line item.
-private let maxQuantityPerItem = 20
-
-private func formatPrice(_ cents: Int, _ currency: String?) -> String {
-    Formatting.currency(minorUnits: cents, code: currency ?? "gbp")
-}
-
 // MARK: - Products (shop/index.tsx)
 
 struct ShopProductsView: View {
     @Environment(APIClient.self) private var api
     @Environment(AppRouter.self) private var router
+    @Environment(SessionStore.self) private var session
     @Environment(\.openURL) private var openURL
 
     @State private var products: [ShopProduct] = []
     @State private var hasLoaded = false
     @State private var isLoading = false
     @State private var loadError: String?
-    @State private var cart: [String: Int] = [:]
-    @State private var isCheckoutPresented = false
-
-    private var cartItems: [ShopCartLine] {
-        products.compactMap { product in
-            guard let qty = cart[product.id], qty > 0 else { return nil }
-            return ShopCartLine(product: product, quantity: min(qty, maxQuantityPerItem))
-        }
-    }
+    @State private var cart = ShopCart()
+    @State private var isCartPresented = false
 
     var body: some View {
         List {
@@ -96,10 +134,7 @@ struct ShopProductsView: View {
 
             ForEach(products) { product in
                 Section {
-                    ProductRow(product: product, quantity: Binding(
-                        get: { cart[product.id] ?? 0 },
-                        set: { cart[product.id] = $0 > 0 ? $0 : nil }
-                    ))
+                    ProductRow(product: product, cart: cart)
                 }
             }
         }
@@ -118,48 +153,28 @@ struct ShopProductsView: View {
         }
         .loadState(isLoading: isLoading, hasContent: hasLoaded, error: loadError) { await load() }
         .safeAreaInset(edge: .bottom) {
-            if !cartItems.isEmpty { cartSummary }
+            if !cart.lines.isEmpty { cartBar }
         }
         .refreshable { await load() }
         .task { if !hasLoaded { await load() } }
-        .sheet(isPresented: $isCheckoutPresented) {
-            NavigationStack {
-                ShopCheckoutView(lines: cartItems) {
-                    // Paid: empty the cart and show the new order.
-                    cart = [:]
-                    isCheckoutPresented = false
-                    router.shopPath = [.orders]
-                }
+        // Reload afterwards: something may have sold out meanwhile.
+        .sheet(isPresented: $isCartPresented, onDismiss: { Task { await load() } }) {
+            ShopCartView(cart: cart, checkout: ShopCheckout(api: api)) {
+                isCartPresented = false
+                if session.isSignedIn { router.shopPath = [.orders] }
             }
         }
     }
 
-    private var cartSummary: some View {
-        let totalCents = cartItems.reduce(0) { $0 + $1.product.priceCents * $1.quantity }
-        let totalItems = cartItems.reduce(0) { $0 + $1.quantity }
-        return VStack(spacing: 8) {
-            ForEach(cartItems, id: \.product.id) { item in
-                HStack {
-                    Text("\(item.product.name) × \(item.quantity)").lineLimit(1)
-                    Spacer()
-                    Text(formatPrice(item.product.priceCents * item.quantity, item.product.currency)).monospacedDigit()
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
+    private var cartBar: some View {
+        VStack(spacing: 12) {
             HStack {
-                Text(t("tapMobile.shop.totalItemCount", ["count": totalItems])).font(.subheadline.bold())
+                Text(t("tapMobile.shop.totalItemCount", ["count": cart.count])).font(.subheadline.bold())
                 Spacer()
-                Text(formatPrice(totalCents, cartItems.first?.product.currency)).font(.headline).monospacedDigit()
+                Text(shopPrice(cart.subtotalCents)).font(.headline).monospacedDigit()
             }
-            Button(t("tapMobile.shop.checkoutButton")) { isCheckoutPresented = true }
+            Button(t("tapMobile.shop.viewCart", default: "View cart")) { isCartPresented = true }
                 .buttonStyle(PrimaryButtonStyle())
-                .accessibilityLabel(t("tapMobile.shop.checkoutAccessibility"))
-            Text(t("tapMobile.shop.nonRefundableNotice",
-                   default: "Custom-branded hardware is non-refundable once production begins."))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(16)
         .background(.bar)
@@ -169,8 +184,9 @@ struct ShopProductsView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            let response: ProductsResponse = try await api.get("/api/shop/products")
+            let response: ProductsResponse = try await api.get(APIRoutes.Shop.products)
             products = response.products
+            cart.refresh(from: products)
             loadError = nil
             hasLoaded = true
         } catch is CancellationError {
@@ -181,71 +197,190 @@ struct ShopProductsView: View {
 
 }
 
-/// Ports `ProductCard`: image, name + price, collapsible description, add / stepper.
+/// Ports `ProductCard`: photo, description, base picker, price and add / stepper.
 private struct ProductRow: View {
     let product: ShopProduct
-    @Binding var quantity: Int
+    let cart: ShopCart
+    @Environment(SessionStore.self) private var session
     @State private var expanded = false
+    @State private var chosenId: String?
+
+    /// The first in stock until one is chosen.
+    private var base: ShopVariant? {
+        product.bases.first { $0.id == chosenId } ?? product.bases.first(where: \.inStock) ?? product.bases.first
+    }
 
     private var descriptionLines: [String] {
-        (product.description ?? "").split(separator: "\n").map(String.init).filter { !$0.trimmed.isEmpty }
+        // Not `separator: "\n"`: the shop sends "\r\n", which Swift treats as one other character.
+        (product.description ?? "").split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmed.isEmpty }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let image = product.imageUrl {
-                RemoteImage(url: image)
-                    .frame(height: 180)
+        let line = product.cartLine(base: base)
+        VStack(alignment: .leading, spacing: 12) {
+            if let photo = product.photoURL {
+                RemoteImage(url: photo, contentMode: .fit)
+                    .frame(height: 200)
                     .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
                     .accessibilityHidden(true)
             }
 
             HStack(alignment: .firstTextBaseline) {
                 Text(product.name).font(.headline)
                 Spacer()
-                Text(formatPrice(product.priceCents, product.currency)).font(.headline).monospacedDigit()
+                Text(shopPrice(base?.priceCents ?? product.priceCents, product.currency)).font(.headline).monospacedDigit()
             }
 
-            if let first = descriptionLines.first {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(first).lineLimit(expanded ? nil : 2)
-                    if expanded {
-                        ForEach(Array(descriptionLines.dropFirst().enumerated()), id: \.offset) { _, line in
-                            Text(line).padding(.leading, line.hasPrefix("•") || line.hasPrefix("-") ? 8 : 0)
-                        }
-                    }
-                    if descriptionLines.count > 1 {
-                        Button(expanded ? t("tapMobile.shop.showLessButton") : t("tapMobile.shop.readMoreButton")) {
-                            withAnimation { expanded.toggle() }
-                        }
-                        .font(.caption.weight(.medium))
-                        .buttonStyle(.borderless)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
+            description
+            if let base { basePicker(base) }
 
-            if quantity == 0 {
-                Button(t("tapMobile.shop.addToCartButton")) { quantity = 1 }
-                    .buttonStyle(.borderedProminent)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // Checkout can't reference a product without a Stripe lookup key.
-                    .disabled(product.lookupKey == nil)
-            } else {
-                HStack {
-                    Stepper(value: $quantity, in: 0...maxQuantityPerItem) {
-                        Text("\(quantity)").monospacedDigit()
-                    }
-                    .fixedSize()
-                    Spacer()
-                    Text(formatPrice(product.priceCents * quantity, product.currency))
-                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+            if let line {
+                if line.maxQuantity <= 0 {
+                    Text(t("tapMobile.shop.soldOut", default: "Sold out")).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    // The website only takes these from signed-in users.
+                    if session.isSignedIn { RestockForm(lookupKey: line.lookupKey).id(line.lookupKey) }
+                } else {
+                    buyControls(line)
                 }
             }
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private var description: some View {
+        if let first = descriptionLines.first {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(first).lineLimit(expanded ? nil : 2)
+                if expanded {
+                    ForEach(Array(descriptionLines.dropFirst().enumerated()), id: \.offset) { _, line in
+                        Text(line).padding(.leading, line.hasPrefix("•") || line.hasPrefix("-") ? 8 : 0)
+                    }
+                }
+                if descriptionLines.count > 1 {
+                    Button(expanded ? t("tapMobile.shop.showLessButton") : t("tapMobile.shop.readMoreButton")) {
+                        withAnimation { expanded.toggle() }
+                    }
+                    .font(.caption.weight(.medium))
+                    .buttonStyle(.borderless)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func basePicker(_ base: ShopVariant) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(t("tapMobile.shop.chooseBase", default: "Choose your base")).font(.subheadline.bold())
+            chips(product.styles.map { style in
+                Chip(id: style.name, label: style.name, isSoldOut: !style.bases.contains(where: \.inStock), isSelected: style.name == base.style) {
+                    chosenId = (style.bases.first(where: \.inStock) ?? style.bases.first)?.id
+                }
+            })
+            Text(t("tapMobile.shop.finish", default: "Finish")).font(.caption).foregroundStyle(.secondary)
+            chips(product.bases.filter { $0.style == base.style }.map { option in
+                Chip(id: option.id, label: option.finish, isSoldOut: !option.inStock, isSelected: option.id == base.id) {
+                    chosenId = option.id
+                }
+            })
+            if let description = base.description?.nilIfBlank {
+                Text(description).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private struct Chip: Identifiable {
+        let id: String
+        let label: String
+        let isSoldOut: Bool
+        let isSelected: Bool
+        let choose: () -> Void
+    }
+
+    private func chips(_ chips: [Chip]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
+            ForEach(chips) { chip in
+                Button(action: chip.choose) {
+                    VStack(spacing: 2) {
+                        Text(chip.label).font(.footnote.weight(.medium))
+                        if chip.isSoldOut { Text(t("tapMobile.shop.soldOut", default: "Sold out")).font(.caption2) }
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(chip.isSelected ? Color.white : chip.isSoldOut ? Color.secondary : Color.primary)
+                    .background(chip.isSelected ? (chip.isSoldOut ? Color.gray : Theme.brandBlue) : Color(uiColor: .tertiarySystemFill),
+                                in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityAddTraits(chip.isSelected ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private func buyControls(_ line: ShopCartLine) -> some View {
+        let quantity = cart.quantity(of: line.lookupKey)
+        if quantity == 0 {
+            Button(t("tapMobile.shop.addToCartButton")) { cart.add(line) }
+                .buttonStyle(.borderedProminent)
+                .disabled(!cart.canAdd(line))
+        } else {
+            HStack {
+                Stepper(value: Binding(get: { quantity }, set: { cart.setQuantity($0, of: line.lookupKey) }),
+                        in: 0...max(line.maxQuantity, quantity)) {
+                    Text("\(quantity)").monospacedDigit()
+                }
+                .fixedSize()
+                Spacer()
+                Text(shopPrice(line.priceCents * quantity, product.currency))
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+            }
+        }
+    }
+}
+
+/// "Email me when it's back" for a sold-out base.
+private struct RestockForm: View {
+    private struct RestockRequest: Encodable { let email: String; let lookupKey: String }
+
+    let lookupKey: String
+    @Environment(APIClient.self) private var api
+    @Environment(AuthManager.self) private var auth
+    @State private var email = ""
+    @State private var isSending = false
+    @State private var isSent = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        if isSent {
+            Label(t("tapMobile.shop.notifySent", default: "We'll email you when it's back."), systemImage: "bell.fill")
+                .font(.footnote).foregroundStyle(.green)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField(t("tapMobile.shopCheckout.emailLabel", default: "Email"), text: $email)
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                Button(t("tapMobile.shop.notifyMe", default: "Email me when it's back")) { Task { await send() } }
+                    .buttonStyle(.bordered)
+                    .disabled(!email.contains("@") || isSending)
+                if let errorMessage { Text(errorMessage).font(.caption).foregroundStyle(.red) }
+            }
+            .onAppear { if email.isEmpty { email = auth.email } }
+        }
+    }
+
+    private func send() async {
+        isSending = true
+        defer { isSending = false }
+        do {
+            try await api.send(APIRoutes.Shop.restockNotify, method: .post, body: RestockRequest(email: email.trimmed, lookupKey: lookupKey))
+            isSent = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }
 
@@ -288,7 +423,7 @@ struct ShopOrdersView: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            let response: OrdersResponse = try await api.get("/api/shop/orders")
+            let response: OrdersResponse = try await api.get(APIRoutes.Shop.orders)
             orders = response.orders
             loadError = nil
             hasLoaded = true
@@ -320,13 +455,13 @@ private struct OrderRow: View {
             HStack {
                 StatusPill(label: status.label, variant: status.variant)
                 Spacer()
-                Text(formatPrice(order.totalCents, order.currency)).font(.headline).monospacedDigit()
+                Text(shopPrice(order.totalCents, order.currency)).font(.headline).monospacedDigit()
             }
             ForEach(order.items) { item in
                 HStack {
                     Text(itemLabel(item)).lineLimit(2)
                     Spacer()
-                    Text(formatPrice(item.unitPriceCents * item.quantity, order.currency)).monospacedDigit()
+                    Text(shopPrice(item.unitPriceCents * item.quantity, order.currency)).monospacedDigit()
                 }
                 .font(.subheadline)
             }

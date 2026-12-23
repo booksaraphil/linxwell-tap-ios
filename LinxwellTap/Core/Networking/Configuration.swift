@@ -35,6 +35,15 @@ enum Configuration {
         (Bundle.main.infoDictionary?["TapWebURL"] as? String)?.nilIfBlank ?? apiBaseURL
     }
 
+    /// Stripe publishable key (`pk_…`, safe to ship). Must be the same mode, test or live, as the
+    /// website's secret key, or payments fail. Never put a secret key (`sk_…`) in the app.
+    static var stripePublishableKey: String {
+        Bundle.main.infoDictionary?["StripePublishableKey"] as? String ?? ""
+    }
+
+    /// Where a bank's app returns to after approving a payment. The scheme is in Info.plist.
+    static let stripeReturnURL = "linxwell-tap://stripe-redirect"
+
     /// Apple Pay merchant ID (e.g. `merchant.com.linxwell.tap`) for the shop's PaymentSheet.
     /// Apple Pay is offered only when this is set and the app has the matching
     /// In-App Payments entitlement; cards work without it.

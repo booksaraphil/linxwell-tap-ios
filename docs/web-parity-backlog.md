@@ -10,7 +10,7 @@ Both apps call the same backend, `https://linxwell.app` (`apps/web/src/app/api/*
 
 ## In flight
 
-- [ ] **Native shop checkout — merge + verify.** Backend PR: branch `feature/ios-native-shop-checkout` in `Linxwell-Tap` (pushed, PR not merged). iOS: same branch name in this repo (committed `05ed1f4`, **not pushed**). Setup done: `STRIPE_PUBLISHABLE_KEY`, migration `20261119100000_tap_orders_payment_intent_unique.sql`, `payment_intent.succeeded` on the Stripe webhook. Preview deployments are behind Vercel Authentication, so testing is planned on production: merge → one real purchase in the app → refund in Stripe → check the order + devices appear, then get cancelled/deactivated. Also watch the next **web** order (the `checkout.session.completed` handler was refactored into a shared `createHardwareOrder()`).
+- [ ] **Native shop checkout — verify.** The app uses the website's own `POST /api/shop/checkout`, as described in `docs/handover/ios-apple-pay.md` in `Linxwell-Tap`. The older `feature/ios-native-shop-checkout` branches (`/api/shop/payment-intent`) are no longer needed. Before testing as an owner without a subscription, deploy `feat/guest-order-accounts`. Then buy with a Stripe test card and check the order and device appear. `StripePublishableKey` in `LinxwellTapApp-Info.plist` is a **test** key: change it when linxwell.app moves to live mode.
 
 ## Broken in iOS (do first)
 

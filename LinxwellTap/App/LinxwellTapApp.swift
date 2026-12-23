@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import StripePaymentSheet
 
 @main
 struct LinxwellTapApp: App {
@@ -39,6 +40,8 @@ struct LinxwellTapApp: App {
                     .environment(pageConfig)
                     .environment(appDelegate.push)
                     .tint(Theme.brandBlue)
+                    // A bank's app returning to a payment.
+                    .onOpenURL { StripeAPI.handleURLCallback(with: $0) }
             }
         }
     }

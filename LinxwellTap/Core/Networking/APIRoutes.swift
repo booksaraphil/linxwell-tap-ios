@@ -76,6 +76,8 @@ enum APIRoutes {
         static let products = "/api/shop/products"
         static let orders = "/api/shop/orders"
         static let checkout = "/api/shop/checkout"
+        static let promo = "/api/shop/promo"
+        static let restockNotify = "/api/shop/restock-notify"
     }
 
     // MARK: - Team

@@ -32,6 +32,11 @@ final class AuthManager {
         Clerk.shared.user?.primaryEmailAddress?.emailAddress ?? ""
     }
 
+    /// Signed-in user's name (empty for guests).
+    var fullName: String {
+        [Clerk.shared.user?.firstName, Clerk.shared.user?.lastName].compactMap { $0?.nilIfBlank }.joined(separator: " ")
+    }
+
     // MARK: - Startup
 
     func start() async {

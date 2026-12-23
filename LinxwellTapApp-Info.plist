@@ -4,8 +4,21 @@
 <dict>
 	<key>APIBaseURL</key>
 	<string>https://linxwell.app</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.linxwell.tap.payments</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>linxwell-tap</string>
+			</array>
+		</dict>
+	</array>
 	<key>ClerkPublishableKey</key>
 	<string>pk_live_Y2xlcmsubGlueHdlbGwuYXBwJA</string>
+	<key>StripePublishableKey</key>
+	<string>pk_test_51T3y2bLDaCj0vZuWXtTP0HNiOttAYDw6VH3iDZtyU28GeBhraijVbysvimjRKaR5wT7yzLIN1mEUOdD0r9yjJiVk00KaeU8kfu</string>
 	<key>SupabaseAnonKey</key>
 	<string>eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRiZmloaGVkZ2RieXZ3enlucnhqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTc1ODk5OTEsImV4cCI6MjA3MzE2NTk5MX0.6x_xzBZLjBnLhcvDe0NeOrn3Mt8XJcQVWaf_b7_J1CU</string>
 	<key>SupabaseURL</key>

@@ -181,10 +181,13 @@ extension View {
 struct RemoteImage: View {
     let url: String?
     var contentMode: SwiftUI.ContentMode = .fill
+    /// Shows the plain picture symbol instead of loading forever.
+    @State private var failedURL: String?
 
     var body: some View {
-        if let url, let parsed = URL(string: url) {
+        if let url, url != failedURL, let parsed = URL(string: url) {
             KFImage(parsed)
+                .onFailure { error in if !error.isTaskCancelled { failedURL = url } }
                 .placeholder { Color(uiColor: .tertiarySystemFill).overlay(ProgressView()) }
                 .fade(duration: 0.2)
                 .resizable()
