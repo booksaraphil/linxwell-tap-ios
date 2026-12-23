@@ -63,6 +63,12 @@ struct PageConfigActionUpdate: Encodable {
     /// The server clears an existing icon when this is left out.
     var icon: String?
     var metadata: JSONValue?
+    /// The server only removes an action when told to; leaving it out keeps it.
+    var delete: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, actionType, label, url, sortOrder, isEnabled, icon, metadata, delete = "_delete"
+    }
 
     init(id: String?, actionType: String, label: String, url: String?, sortOrder: Int, isEnabled: Bool, icon: String? = nil, metadata: JSONValue?) {
         self.id = (id?.isEmpty ?? true) ? nil : id
@@ -84,6 +90,16 @@ struct PageConfigActionUpdate: Encodable {
         self.isEnabled = isEnabled ?? action.isEnabled
         icon = action.icon
         self.metadata = metadata ?? action.metadata
+    }
+
+    /// `updates` plus a deletion for each of `current` they leave out.
+    static func deletingMissing(_ updates: [PageConfigActionUpdate], from current: [PageConfigAction]) -> [PageConfigActionUpdate] {
+        let kept = Set(updates.compactMap(\.id))
+        return updates + current.filter { !$0.id.isEmpty && !kept.contains($0.id) }.map {
+            var update = PageConfigActionUpdate($0)
+            update.delete = true
+            return update
+        }
     }
 }
 
@@ -181,7 +197,12 @@ final class PageConfigStore {
         }
     }
 
-    /// Sends an update, then refetches.
+    /// Saves the page's complete set of actions.
+    func saveActions(_ actions: [PageConfigAction], api: APIClient, session: SessionStore) async throws {
+        try await update(PageConfigUpdate(actions: actions.map { PageConfigActionUpdate($0) }), api: api, session: session)
+    }
+
+    /// Sends an update, then refetches. `actions` is the complete set: any left out are deleted.
     func update(_ payload: PageConfigUpdate, api: APIClient, session: SessionStore) async throws {
         if session.isGuest, let token = session.guestToken {
             var guestUpdate = GuestSessionUpdate()
@@ -199,6 +220,8 @@ final class PageConfigStore {
             }
             try await GuestSessionManager.updateSession(token: token, update: guestUpdate)
         } else {
+            var payload = payload
+            payload.actions = payload.actions.map { PageConfigActionUpdate.deletingMissing($0, from: actions) }
             try await api.send("/api/tap/page-config", method: .put, body: payload)
         }
         await load(api: api, session: session, force: true)
@@ -251,7 +274,6 @@ final class PageConfigStore {
     }
 
     /// All actions except `types`, unchanged — the base for "replace these actions" saves.
-    /// The server treats the `actions` array as the complete set, so omitted actions are removed.
     func actionUpdates(excluding types: Set<String>) -> [PageConfigActionUpdate] {
         actions.filter { !types.contains($0.actionType) }.map { PageConfigActionUpdate($0) }
     }
@@ -279,9 +301,19 @@ final class PageConfigStore {
         try await update(PageConfigUpdate(actions: updated), api: api, session: session)
     }
 
+    /// Guest drafts are stored as sent, so new actions have no id. Give them one here: without
+    /// it none of the draft's actions could be read, and the next save would erase them.
+    static func guestActions(_ draft: JSONValue?) -> [PageConfigAction] {
+        (draft?.arrayValue ?? []).compactMap { value in
+            var value = value
+            if value["id"]?.stringValue?.nilIfBlank == nil { value["id"] = .string(UUID().uuidString) }
+            return try? value.decode(as: PageConfigAction.self)
+        }
+    }
+
     private static func map(_ guest: GuestSessionData) -> PageConfigResponse {
         let branding = guest.draftBranding ?? .object([:])
-        let actions: [PageConfigAction] = (try? guest.draftExperience?["actions"]?.decode(as: [PageConfigAction].self)) ?? []
+        let actions = guestActions(guest.draftExperience?["actions"])
         let name = branding["businessName"]?.stringValue ?? "My Business"
         func str(_ key: String) -> String? { branding[key]?.stringValue }
         return PageConfigResponse(

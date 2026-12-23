@@ -59,7 +59,8 @@ enum LandingPage {
         return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0) < 0.23
     }
 
-    private static func sorted(_ actions: [PageConfigAction]) -> [PageConfigAction] {
+    /// Actions by position.
+    static func sorted(_ actions: [PageConfigAction]) -> [PageConfigAction] {
         actions.enumerated()
             .sorted { ($0.element.sortOrder, $0.offset) < ($1.element.sortOrder, $1.offset) }
             .map(\.element)

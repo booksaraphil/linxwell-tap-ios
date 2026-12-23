@@ -220,12 +220,7 @@ struct LandingPreview: View {
     private var socials: some View {
         HStack(spacing: 16) {
             ForEach(socialLinks, id: \.actionType) { link in
-                let look = LandingButtonLook(link)
-                Image(systemName: look.symbol)
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(look.color, in: RoundedRectangle(cornerRadius: 12))
+                BrandIcon(type: link.actionType, size: 48)
                     .accessibilityLabel(link.label)
             }
         }
