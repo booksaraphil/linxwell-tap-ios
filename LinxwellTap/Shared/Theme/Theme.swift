@@ -47,13 +47,4 @@ extension Color {
         func clamp(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
         return String(format: "#%02X%02X%02X", clamp(r), clamp(g), clamp(b))
     }
-
-    /// Whether white text is more legible than black on this colour.
-    var prefersLightForeground: Bool {
-        let ui = UIColor(self)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let luminance = 0.299 * r + 0.587 * g + 0.114 * b
-        return luminance < 0.6
-    }
 }

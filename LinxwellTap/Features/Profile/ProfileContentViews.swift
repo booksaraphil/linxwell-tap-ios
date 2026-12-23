@@ -494,7 +494,7 @@ struct ReviewDetailView: View {
 // MARK: - Custom links ((profile-stack)/experiences/links.tsx)
 
 /// SF Symbol for each RN (lucide) icon name stored in `metadata.iconName`.
-private let linkIcons: [String: String] = [
+let linkIcons: [String: String] = [
     "Calendar": "calendar", "Ticket": "ticket", "Music": "music.note", "Clock": "clock",
     "UtensilsCrossed": "fork.knife", "Coffee": "cup.and.saucer",
     "ShoppingCart": "cart", "Truck": "truck.box", "Gift": "gift", "Tag": "tag",
@@ -887,7 +887,7 @@ struct ExperiencesListView: View {
     private func save() async {
         let payload = actions.enumerated().map { index, item in
             PageConfigActionUpdate(id: item.source.id, actionType: item.source.actionType, label: item.source.label,
-                                   url: item.source.url, sortOrder: index, isEnabled: item.source.isEnabled, metadata: item.source.metadata)
+                                   url: item.source.url, sortOrder: index, isEnabled: item.source.isEnabled, icon: item.source.icon, metadata: item.source.metadata)
         }
         isSaving = true
         defer { isSaving = false }

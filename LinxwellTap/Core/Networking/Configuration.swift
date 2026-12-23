@@ -30,9 +30,9 @@ enum Configuration {
         Bundle.main.infoDictionary?["SupabaseURL"] as? String ?? ""
     }
 
-    /// Public Tap web app (customer landing pages). Mirrors RN `EXPO_PUBLIC_TAP_WEB_URL`.
+    /// Public Tap web app (customer landing pages). Served by the API host unless `TapWebURL` is set.
     static var tapWebURL: String {
-        (Bundle.main.infoDictionary?["TapWebURL"] as? String)?.nilIfBlank ?? "https://linxwell-tap.app"
+        (Bundle.main.infoDictionary?["TapWebURL"] as? String)?.nilIfBlank ?? apiBaseURL
     }
 
     /// Apple Pay merchant ID (e.g. `merchant.com.linxwell.tap`) for the shop's PaymentSheet.

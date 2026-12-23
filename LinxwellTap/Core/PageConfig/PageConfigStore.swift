@@ -60,15 +60,18 @@ struct PageConfigActionUpdate: Encodable {
     var url: String?
     var sortOrder: Int
     var isEnabled: Bool
+    /// The server clears an existing icon when this is left out.
+    var icon: String?
     var metadata: JSONValue?
 
-    init(id: String?, actionType: String, label: String, url: String?, sortOrder: Int, isEnabled: Bool, metadata: JSONValue?) {
+    init(id: String?, actionType: String, label: String, url: String?, sortOrder: Int, isEnabled: Bool, icon: String? = nil, metadata: JSONValue?) {
         self.id = (id?.isEmpty ?? true) ? nil : id
         self.actionType = actionType
         self.label = label
         self.url = url
         self.sortOrder = sortOrder
         self.isEnabled = isEnabled
+        self.icon = icon
         self.metadata = metadata
     }
 
@@ -79,6 +82,7 @@ struct PageConfigActionUpdate: Encodable {
         url = action.url
         sortOrder = action.sortOrder
         self.isEnabled = isEnabled ?? action.isEnabled
+        icon = action.icon
         self.metadata = metadata ?? action.metadata
     }
 }
@@ -106,8 +110,13 @@ struct BrandingSave: Encodable {
     var coverUrl: String?
     var backgroundStyle: String
     var buttonTint: String
+    /// The complete set of actions. Only sent when their order changed.
+    var actions: [PageConfigActionUpdate]?
+    var primaryActionId: String?
 
-    enum CodingKeys: String, CodingKey { case brandColor, tagline, title, logoUrl, coverUrl, backgroundStyle, buttonTint }
+    enum CodingKeys: String, CodingKey {
+        case brandColor, tagline, title, logoUrl, coverUrl, backgroundStyle, buttonTint, actions, primaryActionId
+    }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -118,6 +127,8 @@ struct BrandingSave: Encodable {
         try c.encode(coverUrl, forKey: .coverUrl)
         try c.encode(backgroundStyle, forKey: .backgroundStyle)
         try c.encode(buttonTint, forKey: .buttonTint)
+        try c.encodeIfPresent(actions, forKey: .actions)
+        try c.encodeIfPresent(primaryActionId, forKey: .primaryActionId)
     }
 }
 
@@ -137,6 +148,7 @@ final class PageConfigStore {
 
     var actions: [PageConfigAction] { response?.config.actions ?? [] }
     var experience: MappedExperience? { response?.experience }
+    var primaryActionId: String? { response?.config.primaryActionId }
 
     func action(ofType type: String) -> PageConfigAction? {
         actions.first { $0.actionType == type }
@@ -202,7 +214,11 @@ final class PageConfigStore {
                 "coverUrl": .optional(branding.coverUrl), "backgroundStyle": .string(branding.backgroundStyle),
                 "buttonTint": .string(branding.buttonTint),
             ]
-            try await GuestSessionManager.updateSession(token: token, update: GuestSessionUpdate(draftBranding: draft))
+            var guestUpdate = GuestSessionUpdate(draftBranding: draft)
+            if let actions = branding.actions {
+                guestUpdate.draftExperience = .object(["actions": try .from(actions)])
+            }
+            try await GuestSessionManager.updateSession(token: token, update: guestUpdate)
         } else {
             try await api.send("/api/tap/page-config", method: .put, body: branding)
         }
