@@ -15,9 +15,16 @@ private struct TeamInviteRow: Decodable, Identifiable, Hashable {
 }
 
 private struct TeamInvitesResponse: Decodable { let invites: [TeamInviteRow]? }
-private struct InviteBody: Encodable { let email: String; let role: String }
 
-/// PATCH body — the API expects `location_ids` (snake_case).
+/// The API expects `location_ids` (snake_case). Empty means every location.
+private struct InviteBody: Encodable {
+    let email: String
+    let role: String
+    let locationIds: [String]
+    enum CodingKeys: String, CodingKey { case email, role, locationIds = "location_ids" }
+}
+
+/// PATCH body, with the same `location_ids`.
 private struct MemberUpdateBody: Encodable {
     let role: String
     let locationIds: [String]
@@ -28,6 +35,13 @@ private extension APIClient {
     func teamInvites() async throws -> [TeamInviteRow] {
         let response: TeamInvitesResponse = try await get("/api/team/invites")
         return response.invites ?? []
+    }
+}
+
+extension APIClient {
+    func inviteTeamMember(email: String, role: String, locationIds: [String]) async throws {
+        try await send(APIRoutes.Team.invites, method: .post,
+                       body: InviteBody(email: email, role: role, locationIds: locationIds))
     }
 }
 
@@ -50,9 +64,9 @@ private struct TeamList: View {
     @Environment(APIClient.self) private var api
     @Environment(SessionStore.self) private var session
     @Environment(AuthManager.self) private var auth
+    @Environment(LocationStore.self) private var store
 
     @State private var rows: [TeamInviteRow] = []
-    @State private var locations: [TapLocation] = []
     @State private var hasLoaded = false
     @State private var isLoading = false
     @State private var loadError: String?
@@ -125,7 +139,7 @@ private struct TeamList: View {
             if hasLoaded && members.isEmpty && invites.isEmpty {
                 Section {
                     ContentUnavailableView {
-                        Label(t("tapMobile.team.emptyTitle"), systemImage: "person.2")
+                        Label(t("tapMobile.team.justYou", default: "Just you so far"), systemImage: "person.2")
                     } description: { Text(t("tapMobile.team.emptyBody")) } actions: {
                         Button(t("tapMobile.team.sendFirstInvite")) { showInvite = true }.buttonStyle(.borderedProminent)
                     }
@@ -144,13 +158,13 @@ private struct TeamList: View {
         .refreshable { await load() }
         .task(id: session.tenantId) { await load() }
         .sheet(isPresented: $showInvite) {
-            InviteSheet { email, role in
-                try await api.send("/api/team/invites", method: .post, body: InviteBody(email: email, role: role))
+            InviteSheet(locations: store.locations) { email, role, locationIds in
+                try await api.inviteTeamMember(email: email, role: role, locationIds: locationIds)
                 await load()
             }
         }
         .sheet(item: $editing) { member in
-            EditMemberSheet(member: member, locations: locations) { role, locationIds in
+            EditMemberSheet(member: member, locations: store.locations) { role, locationIds in
                 try await api.send("/api/team/invites/\(member.id)", method: .patch,
                                    body: MemberUpdateBody(role: role, locationIds: locationIds))
                 await load()
@@ -189,10 +203,7 @@ private struct TeamList: View {
         isLoading = true
         defer { isLoading = false }
         do {
-            async let team = api.teamInvites()
-            async let locs = try? api.fetchLocations()
-            rows = try await team
-            locations = await locs ?? []
+            rows = try await api.teamInvites()
             loadError = nil
             hasLoaded = true
         } catch is CancellationError {
@@ -225,12 +236,49 @@ private struct RolePicker: View {
     }
 }
 
+/// Which locations a member can use. Hidden with one: there is nothing to choose.
+private struct LocationPicker: View {
+    let locations: [TapLocation]
+    @Binding var selected: Set<String>
+
+    var body: some View {
+        if locations.count > 1 {
+            Section {
+                ForEach(locations) { location in
+                    let isSelected = selected.contains(location.id)
+                    Button {
+                        if isSelected { selected.remove(location.id) } else { selected.insert(location.id) }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(location.name).foregroundStyle(.primary)
+                                if let business = location.businessName?.nilIfBlank, business != location.name {
+                                    Text(business).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if isSelected { Image(systemName: "checkmark").foregroundStyle(Theme.brandBlue) }
+                        }
+                    }
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            } header: {
+                Text(t("tapMobile.team.locationsLabel"))
+            } footer: {
+                Text(t("tapMobile.team.locationsHint"))
+            }
+        }
+    }
+}
+
 private struct InviteSheet: View {
-    let onSend: (String, String) async throws -> Void
+    let locations: [TapLocation]
+    let onSend: (String, String, [String]) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var email = ""
     @State private var role = "manager"
+    @State private var selected: Set<String> = []
     @State private var isSending = false
     @State private var errorMessage: String?
     @FocusState private var emailFocused: Bool
@@ -244,6 +292,7 @@ private struct InviteSheet: View {
                         .focused($emailFocused)
                 }
                 Section(t("tapMobile.team.roleLabel")) { RolePicker(role: $role) }
+                LocationPicker(locations: locations, selected: $selected)
             }
             .navigationTitle(t("tapMobile.team.inviteModalTitle"))
             .navigationBarTitleDisplayMode(.inline)
@@ -266,10 +315,11 @@ private struct InviteSheet: View {
         isSending = true
         defer { isSending = false }
         do {
-            try await onSend(address, role)
+            try await onSend(address, role, locations.map(\.id).filter(selected.contains))
             dismiss()
         } catch {
-            errorMessage = t("tapMobile.team.errorSendInvite")
+            // The server says why, such as an invite already pending.
+            errorMessage = (error as? APIError)?.errorDescription ?? t("tapMobile.team.errorSendInvite")
         }
     }
 }
@@ -289,26 +339,7 @@ private struct EditMemberSheet: View {
         NavigationStack {
             Form {
                 Section(t("tapMobile.team.roleLabel")) { RolePicker(role: $role) }
-                if !locations.isEmpty {
-                    Section {
-                        ForEach(locations) { location in
-                            Button {
-                                if selected.contains(location.id) { selected.remove(location.id) } else { selected.insert(location.id) }
-                            } label: {
-                                HStack {
-                                    Text(location.name).foregroundStyle(.primary)
-                                    Spacer()
-                                    if selected.contains(location.id) { Image(systemName: "checkmark").foregroundStyle(Theme.brandBlue) }
-                                }
-                            }
-                            .accessibilityAddTraits(selected.contains(location.id) ? .isSelected : [])
-                        }
-                    } header: {
-                        Text(t("tapMobile.team.locationsLabel"))
-                    } footer: {
-                        Text(t("tapMobile.team.locationsHint"))
-                    }
-                }
+                LocationPicker(locations: locations, selected: $selected)
             }
             .navigationTitle(t("tapMobile.team.editMemberModalTitle", ["email": member.email]))
             .navigationBarTitleDisplayMode(.inline)

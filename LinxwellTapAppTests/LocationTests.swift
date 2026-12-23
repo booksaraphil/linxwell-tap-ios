@@ -215,6 +215,13 @@ extension LoyaltyRequestTests {
         #expect(cards == [.shared, .own, .borrowed])
     }
 
+    @Test func invitesSayWhichLocations() async throws {
+        serve()
+        try await api.inviteTeamMember(email: "sam@example.com", role: "viewer", locationIds: ["b"])
+        #expect(sent.last?.path == "/api/team/invites")
+        #expect(sent.last?.body == ["email": "sam@example.com", "role": "viewer", "location_ids": ["b"]])
+    }
+
     // MARK: On screen
 
     nonisolated fileprivate static let single = #"""
@@ -248,7 +255,7 @@ extension LoyaltyRequestTests {
             router.selectedTab = tab
             try await Task.sleep(for: .milliseconds(300))
         }
-        for route in [ProfileRoute.myBusiness, .business(id: "b1")] {
+        for route in [ProfileRoute.myBusiness, .business(id: "b1"), .team] {
             router.openProfile(route)
             try await Task.sleep(for: .milliseconds(500))
         }
