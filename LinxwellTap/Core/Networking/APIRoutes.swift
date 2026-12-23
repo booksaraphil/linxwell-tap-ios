@@ -22,6 +22,10 @@ enum APIRoutes {
         static let config = "/api/tap/page-config"
     }
 
+    enum PageLive {
+        static let status = "/api/page-live"
+    }
+
     // MARK: - Devices
     enum Devices {
         static let list = "/api/devices"

@@ -4,12 +4,14 @@ import SwiftUI
 /// to switch. Picking a business really means picking one of its locations.
 struct BusinessSwitcher: View {
     @Environment(LocationStore.self) private var store
+    @Environment(PageLiveStore.self) private var pageLive
     @Environment(SessionStore.self) private var session
     @Environment(AppRouter.self) private var router
 
     private var businessName: String { store.currentGroup?.name ?? t("tapMobile.locations.defaultBusiness") }
     /// Only worth showing when there is another one it could be.
     private var locationName: String? { store.locations.count > 1 ? store.current?.name : nil }
+    private var liveBadge: String? { pageLive.page?.live == true ? PageLiveSection.badge : nil }
 
     var body: some View {
         let groups = store.groups
@@ -34,7 +36,7 @@ struct BusinessSwitcher: View {
             label
         }
         .accessibilityLabel(t("tapMobile.businessSwitcher.accessibility", default: "Switch business or location"))
-        .accessibilityValue([businessName, locationName].compactMap(\.self).joined(separator: ", "))
+        .accessibilityValue([businessName, locationName, liveBadge].compactMap(\.self).joined(separator: ", "))
     }
 
     @ViewBuilder
@@ -53,14 +55,24 @@ struct BusinessSwitcher: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Text(businessName).font(.headline)
-                Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
+                Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(Color.secondary)
             }
-            if let locationName {
-                Text(locationName).font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                if let locationName { Text(locationName).foregroundStyle(Color.secondary) }
+                if let liveBadge {
+                    HStack(spacing: 3) {
+                        Circle().fill(.green).frame(width: 6, height: 6)
+                        Text(liveBadge).fontWeight(.medium)
+                    }
+                    .foregroundStyle(Color.green)
+                    .fixedSize()
+                }
             }
+            .font(.caption)
         }
         .lineLimit(1)
-        .foregroundStyle(.primary)
+        // Named colours: in a menu's label, `.primary` and `.secondary` are shades of the tint.
+        .foregroundStyle(Color.primary)
     }
 
     /// A toggle in a menu shows a tick when it is on.

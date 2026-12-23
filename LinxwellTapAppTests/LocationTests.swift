@@ -231,15 +231,19 @@ extension LoyaltyRequestTests {
     /// Really opens each screen: one missing an environment object crashes only when shown.
     @Test(arguments: [LoyaltyRequestTests.single, LoyaltyRequestTests.full])
     func switcherAndMyBusinessScreensOpen(locations: String) async throws {
-        serve(locations)
+        serve(locations) { seen in
+            guard seen.path == "/api/page-live" else { return (200, "{}") }
+            return (200, #"{"locationId":"a","state":"trial","live":true,"endsAt":"2027-01-22T12:00:00.000Z","publicUrl":"https://x.test/abc","previewUrl":"/preview?token=1","startsTrial":false,"hasBilling":true}"#)
+        }
         let store = LocationStore(api: api)
         await store.load()
+        let pageLive = PageLiveStore(api: api)
         let router = AppRouter()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         func show(_ view: some View) {
             window.rootViewController = UIHostingController(rootView: view
-                .environment(session).environment(api).environment(store).environment(AuthManager(session: session))
+                .environment(pageLive).environment(session).environment(api).environment(store).environment(AuthManager(session: session))
                 .environment(FeatureManager()).environment(PermissionsManager()).environment(PageConfigStore())
                 .environment(PushNotificationManager()))
             window.makeKeyAndVisible()
@@ -262,7 +266,10 @@ extension LoyaltyRequestTests {
         router.addLocation = AddLocationRequest()
         #expect(try await waitUntil { window.rootViewController?.presentedViewController != nil })
         try await Task.sleep(for: .milliseconds(500))
+        #expect(pageLive.page?.live == true)
 
+        show(PagePreviewView())
+        try await Task.sleep(for: .milliseconds(500))
         show(EditLocationSheet(location: try #require(store.locations.first)))
         try await Task.sleep(for: .milliseconds(500))
     }

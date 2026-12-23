@@ -386,16 +386,39 @@ private struct ReorderSheet: View {
 
 struct PagePreviewView: View {
     @Environment(PageConfigStore.self) private var store
+    @Environment(PageLiveStore.self) private var pageLive
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var liveURL: URL?
+    @State private var hasChecked = false
+    @State private var loadError: String?
+
+    /// Without the go-live feature on the website, its older preview link still works.
+    private var url: URL? {
+        liveURL ?? LandingPage.previewURL(experienceId: store.experience?.id, isGuest: session.isGuest)
+    }
+
+    /// Asked for each time: preview links stop working after 24 hours.
+    private func check() async {
+        loadError = nil
+        do {
+            liveURL = try await pageLive.refresh()?.viewURL()
+            hasChecked = true
+        } catch is CancellationError {
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if store.response == nil {
+                if let loadError {
+                    ErrorStateView(message: loadError) { await check() }
+                } else if store.response == nil || !hasChecked {
                     ProgressView().controlSize(.large)
-                } else if let url = LandingPage.previewURL(experienceId: store.experience?.id, isGuest: session.isGuest) {
+                } else if let url {
                     ContentUnavailableView {
                         Label(t("tapMobile.preview.title", default: "See what customers see"), systemImage: "eye")
                     } description: {
@@ -412,6 +435,7 @@ struct PagePreviewView: View {
                     }
                 }
             }
+            .task { await check() }
             .navigationTitle(t("tapMobile.preview.headerTitle", default: "Preview"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("mobile.common.close")) { dismiss() } } }

@@ -6,6 +6,7 @@ struct TabShell: View {
     @State private var router: AppRouter
     @Environment(SessionStore.self) private var session
     @Environment(LocationStore.self) private var locations
+    @Environment(PageLiveStore.self) private var pageLive
     @Environment(\.scenePhase) private var scenePhase
 
     init(router: AppRouter = AppRouter()) {
@@ -13,15 +14,21 @@ struct TabShell: View {
     }
 
     var body: some View {
-        TabView(selection: $router.selectedTab) {
-            ForEach(Tab.allCases) { tab in
-                tab.rootView
-                    .tabItem {
-                        Label(tab.title, systemImage: tab.systemImage)
-                    }
-                    .tag(tab)
+        @Bindable var pageLive = pageLive
+        VStack(spacing: 0) {
+            PageLiveBanner()
+            TabView(selection: $router.selectedTab) {
+                ForEach(Tab.allCases) { tab in
+                    tab.rootView
+                        .tabItem {
+                            Label(tab.title, systemImage: tab.systemImage)
+                        }
+                        .tag(tab)
+                }
             }
         }
+        .errorAlert($pageLive.errorMessage)
+        .task(id: "\(session.tenantId ?? "")|\(session.currentLocationId ?? "")") { await pageLive.load() }
         .tint(Theme.brandBlue)
         .fullScreenCover(isPresented: $router.isScannerPresented) {
             QRScannerView()
@@ -54,7 +61,10 @@ struct TabShell: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active, locations.hasLoaded else { return }
-            Task { await locations.load() }
+            Task {
+                await locations.load()
+                await pageLive.load()
+            }
         }
         .onChange(of: session.locationRevision) { _, _ in router.closeLocationScreens() }
         .onChange(of: session.generation) { _, _ in router.reset() }

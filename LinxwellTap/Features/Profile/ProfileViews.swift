@@ -20,6 +20,7 @@ struct TapProfileView: View {
 
     var body: some View {
         List {
+            PageLiveSection()
             Section {
                 profileRow("star", "tapMobile.profile.bookDemoTitle", "tapMobile.profile.bookDemoDesc") {
                     open("mailto:hello@linxwell.co.uk?subject=Book%20a%20Demo")
@@ -223,7 +224,11 @@ struct TapProfileView: View {
 struct GuestSignInSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(SessionStore.self) private var session
-    @State private var showSignUp = false
+    @State private var showSignUp: Bool
+
+    init(startsWithSignUp: Bool = false) {
+        _showSignUp = State(initialValue: startsWithSignUp)
+    }
 
     var body: some View {
         NavigationStack {

@@ -7,6 +7,7 @@ struct LinxwellTapApp: App {
     @State private var session: SessionStore
     @State private var apiClient: APIClient
     @State private var locations: LocationStore
+    @State private var pageLive: PageLiveStore
     @State private var auth: AuthManager
     @State private var features = FeatureManager()
     @State private var permissions = PermissionsManager()
@@ -18,6 +19,7 @@ struct LinxwellTapApp: App {
         let api = APIClient(session: session)
         self._apiClient = State(initialValue: api)
         self._locations = State(initialValue: LocationStore(api: api))
+        self._pageLive = State(initialValue: PageLiveStore(api: api))
         self._auth = State(initialValue: AuthManager(session: session))
     }
 
@@ -30,6 +32,7 @@ struct LinxwellTapApp: App {
                     .environment(session)
                     .environment(apiClient)
                     .environment(locations)
+                    .environment(pageLive)
                     .environment(auth)
                     .environment(features)
                     .environment(permissions)
