@@ -225,6 +225,31 @@ final class PageConfigStore {
         await load(api: api, session: session, force: true)
     }
 
+    /// Saves guest Wi-Fi so customers' phones get it (see `WifiSave`), then refetches.
+    func saveWifi(_ details: WifiDetails, wasOpen: Bool, api: APIClient, session: SessionStore) async throws {
+        let existing = action(ofType: "wifi")
+        let nextSortOrder = (actions.map(\.sortOrder).max() ?? -1) + 1
+        if session.isGuest {
+            var actions = actionUpdates(excluding: ["wifi"])
+            actions.append(PageConfigActionUpdate(
+                id: existing?.id, actionType: "wifi", label: existing?.label ?? "Wi-Fi", url: nil,
+                sortOrder: existing?.sortOrder ?? nextSortOrder, isEnabled: details.enabled,
+                icon: existing?.icon, metadata: details.metadata(updating: existing?.metadata)
+            ))
+            try await update(PageConfigUpdate(actions: actions), api: api, session: session)
+            return
+        }
+        guard let locationId = experience?.id.nilIfBlank else { throw URLError(.badURL) }
+        let wasPrimary = existing != nil && existing?.id == primaryActionId
+        let body = WifiSave(details, replacing: existing, wasOpen: wasOpen, nextSortOrder: nextSortOrder)
+        try await api.send(APIRoutes.Locations.detail(locationId), method: .put, body: body)
+        await load(api: api, session: session, force: true)
+        // Going open replaces the action, so point the page's main button at the new one.
+        if wasPrimary, let id = action(ofType: "wifi")?.id, id != existing?.id {
+            try await update(PageConfigUpdate(primaryActionId: id), api: api, session: session)
+        }
+    }
+
     /// All actions except `types`, unchanged — the base for "replace these actions" saves.
     /// The server treats the `actions` array as the complete set, so omitted actions are removed.
     func actionUpdates(excluding types: Set<String>) -> [PageConfigActionUpdate] {
