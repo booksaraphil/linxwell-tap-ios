@@ -165,7 +165,7 @@ final class LoyaltyRequestTests {
         let json = try #require(sent.last?.body)
         #expect(json["isActive"] == nil)
         #expect(json["name"] as? String == "New name")
-        #expect(json["cooldown"] as? String == "1h") // shown as once a day, but not changed
+        #expect(json["cooldown"] as? String == "1h")
         #expect(json["rewardType"] as? String == "FIXED_DISCOUNT")
         #expect(json["rewardValue"] as? Int == 500)
         #expect((json["levels"] as? [Any])?.isEmpty == true) // nothing changed there

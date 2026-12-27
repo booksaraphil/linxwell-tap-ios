@@ -157,16 +157,18 @@ struct LoyaltyCardView: View {
     }
 
     private var frequency: some View {
-        let chosen = LoyaltyCardForm.Frequency(cooldown: form.cooldown)
-        return Section {
-            Picker(selection: Binding { chosen } set: { if $0 != chosen { form.cooldown = $0.rawValue } }) {
-                ForEach(LoyaltyCardForm.Frequency.allCases, id: \.self) { Text($0.title).tag($0) }
-            } label: { Text(cardText("frequencyLabel", "The same customer can collect a stamp")) }
-                .pickerStyle(.navigationLink)
+        Section {
+            Picker(cardText("frequencyLabel", "Time between stamps"), selection: $form.cooldown) {
+                ForEach(LoyaltyCardForm.cooldowns, id: \.self) { wait in
+                    Text(wait == "none" ? cardText("noLimit", "No limit") : t("tapMobile.stampCard.cooldown\(wait)")).tag(wait)
+                }
+            }
         } header: {
             Text(cardText("frequency", "Stamp frequency"))
         } footer: {
-            Text(cardText("frequencyNote", "Never more than one stamp a day. When you add a stamp too soon from a customer's page, the app asks you first."))
+            Text(form.cooldown == "none"
+                 ? cardText("noLimitNote", "The same customer can collect more than one stamp a day. If your business is linked to a Linxwell salon, it's always one a day at each location.")
+                 : cardText("frequencyNote", "The least time between two stamps for the same customer. When you add one too soon from a customer's page, the app asks you first."))
         }
     }
 
@@ -357,16 +359,6 @@ extension LoyaltyCardForm.Reward {
     /// The same reward, whatever its id.
     func isSame(as other: Self) -> Bool {
         kind == other.kind && value == other.value && stamps == other.stamps && (kind != .custom || name.trimmed == other.name.trimmed)
-    }
-}
-
-extension LoyaltyCardForm.Frequency {
-    var title: String {
-        switch self {
-        case .daily: cardText("daily", "Once a day")
-        case .half: cardText("half", "At least 12 hours apart")
-        case .full: cardText("full", "At least 24 hours apart")
-        }
     }
 }
 

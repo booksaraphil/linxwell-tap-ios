@@ -14,12 +14,9 @@ struct LoyaltyCardForm: Equatable {
         case custom = "CUSTOM", percent = "PERCENT_DISCOUNT", fixed = "FIXED_DISCOUNT"
     }
 
-    /// There is never more than one stamp a day at a location, so the server's shorter waits
-    /// ("1h", "4h") mean the same as none.
-    enum Frequency: String, CaseIterable {
-        case daily = "none", half = "12h", full = "24h"
-        init(cooldown: String) { self = Self(rawValue: cooldown) ?? .daily }
-    }
+    /// The least time between two stamps, as the server names it. "none" is no limit at all, except for a business
+    /// linked to a Linxwell salon: there the server never gives more than one a day at each location.
+    static let cooldowns = ["none", "1h", "4h", "12h", "24h"]
 
     struct Reward: Equatable, Identifiable {
         /// The server's once saved.
