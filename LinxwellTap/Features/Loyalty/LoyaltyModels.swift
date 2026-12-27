@@ -186,7 +186,7 @@ struct LoyaltyCustomerDetail: Decodable {
 enum LoyaltyStampResult: Equatable {
     case added(visitCount: Int)
     /// Sooner than the card's stamp frequency. Nothing was added; the owner can add it anyway.
-    case tooSoon(last: String?, cooldown: String?)
+    case tooSoon(last: String?, frequency: LoyaltyCardForm.Frequency)
     case refused(code: String)
 }
 
@@ -416,7 +416,7 @@ extension APIClient {
             return .added(visitCount: response.visitCount)
         } catch let error as APIError where error.statusCode == 422 {
             guard let refusal = error.details(StampRefusal.self) else { throw error }
-            return refusal.error == "cooldown" ? .tooSoon(last: refusal.lastStampAt, cooldown: refusal.cooldown) : .refused(code: refusal.error)
+            return refusal.error == "cooldown" ? .tooSoon(last: refusal.lastStampAt, frequency: .init(cooldown: refusal.cooldown)) : .refused(code: refusal.error)
         }
     }
 

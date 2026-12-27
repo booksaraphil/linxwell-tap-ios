@@ -14,9 +14,31 @@ struct LoyaltyCardForm: Equatable {
         case custom = "CUSTOM", percent = "PERCENT_DISCOUNT", fixed = "FIXED_DISCOUNT"
     }
 
-    /// The least time between two stamps, as the server names it. "none" is no limit at all, except for a business
-    /// linked to a Linxwell salon: there the server never gives more than one a day at each location.
-    static let cooldowns = ["none", "1h", "4h", "12h", "24h"]
+    /// How often a customer can have a stamp at each location, as the server names it.
+    enum Frequency: String, CaseIterable {
+        case unlimited = "none", hourly = "1h", fourHourly = "4h", daily = "day"
+        /// A new card starts on one a day. The server saves the old "12h" and "24h" as "day".
+        init(cooldown: String?) { self = Self(rawValue: cooldown ?? "") ?? .daily }
+
+        var title: String {
+            switch self {
+            case .unlimited: cardText("noLimit", "No limit")
+            case .hourly: cardText("perHour", "1 per hour")
+            case .fourHourly: cardText("per4Hours", "1 per 4 hours")
+            case .daily: cardText("perDay", "1 per day")
+            }
+        }
+
+        /// Said when a stamp is too soon.
+        var reason: String {
+            switch self {
+            case .unlimited: ""
+            case .hourly: cardText("wait1h", "Your card asks for at least 1 hour between stamps.")
+            case .fourHourly: cardText("wait4h", "Your card asks for at least 4 hours between stamps.")
+            case .daily: cardText("waitDay", "Your card gives one stamp a day at each location.")
+            }
+        }
+    }
 
     struct Reward: Equatable, Identifiable {
         /// The server's once saved.
@@ -86,7 +108,7 @@ struct LoyaltyCardForm: Equatable {
 
     /// The main reward first; never empty.
     var rewards: [Reward]
-    var cooldown: String
+    var frequency: Frequency
     var showNearby: Bool
     var name: String
     var description: String
@@ -96,7 +118,7 @@ struct LoyaltyCardForm: Equatable {
     init(_ programme: LoyaltyProgramme?, businessName: String) {
         let tiers = (programme?.rewardTiers ?? []).sorted { $0.sortOrder < $1.sortOrder }.map(Reward.init)
         rewards = tiers.isEmpty ? [Reward(stamps: 10)] : tiers
-        cooldown = programme?.cooldown ?? "none"
+        frequency = Frequency(cooldown: programme?.cooldown)
         showNearby = programme?.showNearby ?? false
         name = programme?.name.nilIfBlank ?? businessName.nilIfBlank ?? cardText("defaultName", "Rewards")
         description = programme?.description ?? ""
@@ -176,7 +198,7 @@ struct LoyaltyCardForm: Equatable {
     func body(since saved: Self) -> LoyaltyCardBody {
         let main = rewards[0].body
         return LoyaltyCardBody(
-            name: name.trimmed, description: description.trimmed, cooldown: cooldown, showNearby: showNearby,
+            name: name.trimmed, description: description.trimmed, cooldown: frequency.rawValue, showNearby: showNearby,
             // The whole design each time: one left out is cleared.
             passAppearance: PassAppearance(bgColor: look.bgColor, textColor: look.textColor, coverUrl: look.coverUrl, logoUrl: look.logoUrl,
                                            lockScreenMessage: look.lockScreenMessage?.nilIfBlank, latitude: look.latitude, longitude: look.longitude),

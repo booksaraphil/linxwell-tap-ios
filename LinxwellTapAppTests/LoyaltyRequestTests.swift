@@ -171,6 +171,12 @@ final class LoyaltyRequestTests {
         #expect((json["levels"] as? [Any])?.isEmpty == true) // nothing changed there
     }
 
+    @Test func aNewCardStartsOnOneStampADay() {
+        let new = LoyaltyCardForm(nil, businessName: "")
+        #expect(new.body(since: new).cooldown == "day")
+        #expect(["none", "1h", "4h", "day", "12h", "24h"].map { LoyaltyCardForm.Frequency(cooldown: $0) } == [.unlimited, .hourly, .fourHourly, .daily, .daily, .daily])
+    }
+
     @Test func turningStampsOffSendsNothingElse() async throws {
         try await api.setStamps(on: false)
         #expect(sent.last?.body == ["locationId": "loc-2", "isActive": false])
@@ -238,8 +244,8 @@ final class LoyaltyRequestTests {
 
     @Test func aStampTooSoonIsAskedAbout() async throws {
         reply { $0.body?["force"] as? Bool == true ? (200, #"{"success":true,"visitCount":5}"#)
-            : (422, #"{"error":"cooldown","visitCount":4,"lastStampAt":"2026-12-27T09:00:00+00:00","cooldown":"12h"}"#) }
-        #expect(try await api.stampCustomer("c1", anyway: false) == .tooSoon(last: "2026-12-27T09:00:00+00:00", cooldown: "12h"))
+            : (422, #"{"error":"cooldown","visitCount":4,"lastStampAt":"2026-12-27T09:00:00+00:00","cooldown":"day"}"#) }
+        #expect(try await api.stampCustomer("c1", anyway: false) == .tooSoon(last: "2026-12-27T09:00:00+00:00", frequency: .daily))
         #expect(try await api.stampCustomer("c1", anyway: true) == .added(visitCount: 5))
         reply { _ in (422, #"{"error":"already_today","visitCount":4}"#) }
         #expect(try await api.stampCustomer("c1", anyway: true) == .refused(code: "already_today"))

@@ -158,17 +158,15 @@ struct LoyaltyCardView: View {
 
     private var frequency: some View {
         Section {
-            Picker(cardText("frequencyLabel", "Time between stamps"), selection: $form.cooldown) {
-                ForEach(LoyaltyCardForm.cooldowns, id: \.self) { wait in
-                    Text(wait == "none" ? cardText("noLimit", "No limit") : t("tapMobile.stampCard.cooldown\(wait)")).tag(wait)
-                }
+            Picker(cardText("frequencyLabel", "Stamps for each customer"), selection: $form.frequency) {
+                ForEach(LoyaltyCardForm.Frequency.allCases, id: \.self) { Text($0.title).tag($0) }
             }
         } header: {
             Text(cardText("frequency", "Stamp frequency"))
         } footer: {
-            Text(form.cooldown == "none"
-                 ? cardText("noLimitNote", "The same customer can collect more than one stamp a day. If your business is linked to a Linxwell salon, it's always one a day at each location.")
-                 : cardText("frequencyNote", "The least time between two stamps for the same customer. When you add one too soon from a customer's page, the app asks you first."))
+            Text(form.frequency == .unlimited
+                 ? cardText("noLimitNote", "A customer can collect any number of stamps a day.")
+                 : cardText("frequencyNote", "Counted at each location separately. When you add a stamp too soon from a customer's page, the app asks you first. Scanning a card too soon doesn't add one."))
         }
     }
 

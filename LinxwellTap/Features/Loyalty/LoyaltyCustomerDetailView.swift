@@ -20,7 +20,7 @@ struct LoyaltyCustomerDetailView: View {
     @State private var errorMessage: String?
 
     private struct Use { let reward: LoyaltyRewardBalance; let requestId = UUID().uuidString.lowercased() }
-    private struct TooSoon { let last: String?; let cooldown: String? }
+    private struct TooSoon { let last: String?; let frequency: LoyaltyCardForm.Frequency }
     private struct Notice { let title: String; let body: String }
 
     private var displayName: String { customer.firstName.nilIfBlank ?? t("tapMobile.customerDetail.noName") }
@@ -56,7 +56,7 @@ struct LoyaltyCustomerDetailView: View {
             } message: { _ in
                 Text(cardText("lostBody", "We couldn't tell whether the reward was used. Try again: it's only ever used once."))
             }
-            .alert(cardText("soonTitle", "Too soon for another stamp"), isPresented: shown($tooSoon), presenting: tooSoon) { _ in
+            .alert(cardText("soonTitle", "Add a stamp so soon?"), isPresented: shown($tooSoon), presenting: tooSoon) { _ in
                 Button(cardText("anyway", "Add anyway")) { Task { await stamp(anyway: true) } }
                 Button(t("mobile.common.cancel"), role: .cancel) {}
             } message: { Text(soonText($0)) }
@@ -188,8 +188,8 @@ struct LoyaltyCustomerDetailView: View {
             case .added(let count):
                 await load()
                 stamped(count)
-            case .tooSoon(let last, let cooldown):
-                tooSoon = TooSoon(last: last, cooldown: cooldown)
+            case .tooSoon(let last, let frequency):
+                tooSoon = TooSoon(last: last, frequency: frequency)
             case .refused(let code):
                 errorMessage = Self.refusal(code)
                 await load()
@@ -215,13 +215,7 @@ struct LoyaltyCustomerDetailView: View {
     }
 
     private func soonText(_ soon: TooSoon) -> String {
-        let wait = switch soon.cooldown {
-        case "1h": cardText("wait1h", "Your card waits 1 hour between stamps.")
-        case "4h": cardText("wait4h", "Your card waits 4 hours between stamps.")
-        case "12h": cardText("wait12h", "Your card waits 12 hours between stamps.")
-        case "24h": cardText("wait24h", "Your card waits 24 hours between stamps.")
-        default: ""
-        }
+        let wait = soon.frequency.reason
         let last = Formatting.dateTime(soon.last)
         return [last.isEmpty ? "" : cardText("lastStamp", "Their last stamp was on {{date}}.", ["date": last]), wait]
             .filter { !$0.isEmpty }.joined(separator: " ")
@@ -229,7 +223,7 @@ struct LoyaltyCustomerDetailView: View {
 
     private static func refusal(_ code: String) -> String {
         switch code {
-        case "already_today": cardText("alreadyToday", "They already have a stamp today. A card can only have one a day.")
+        case "already_today": cardText("alreadyToday", "They already have a stamp today.")
         case "programme_inactive": cardText("stampsOff", "Stamps are turned off. Turn them on in your loyalty card first.")
         case "membership_inactive": cardText("cardInactive", "This customer's card isn't active.")
         case "duplicate": cardText("duplicate", "This stamp was already added.")
