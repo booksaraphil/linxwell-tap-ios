@@ -93,16 +93,18 @@ final class LoyaltyRequestTests {
 
     @Test func everySaveHasTheLocationInItsBody() async throws {
         reply { $0.path.hasSuffix("/stamp") ? (200, #"{"visitCount":3}"#) : (200, #"{"automations":[]}"#) }
-        try await api.saveLoyaltyProgramme(ProgrammeSaveBody(nil, isActive: true))
+        let new = LoyaltyCardForm(nil, businessName: "Card")
+        try await api.saveLoyaltyCard(new.body(since: new))
         try await api.saveLoyaltySegments(LoyaltySegments())
         try await api.createCampaign(CreateCampaignBody(segment: "all", rewardText: "Tea", subjectLine: nil, timing: "now",
                                                         validDays: 30, remindBeforeExpiry: true))
         try await api.toggleAutomation(.welcome, isEnabled: true)
-        #expect(try await api.stampCustomer("c1") == 3)
+        try await api.setStamps(on: false)
+        #expect(try await api.stampCustomer("c1", anyway: false) == .added(visitCount: 3))
 
         let saves = sent.filter { $0.method != "GET" }
         #expect(saves.map(\.path) == ["/api/loyalty/programme", "/api/loyalty/segments", "/api/loyalty/campaigns",
-                                      "/api/loyalty/automations", "/api/loyalty/customers/c1/stamp"])
+                                      "/api/loyalty/automations", "/api/loyalty/programme", "/api/loyalty/customers/c1/stamp"])
         for save in saves { #expect(save.body?["locationId"] as? String == "loc-2", "\(save.path)") }
         #expect(saves[2].body?["rewardText"] as? String == "Tea") // the rest of the body survives
     }
@@ -147,50 +149,125 @@ final class LoyaltyRequestTests {
         #expect(!sent.contains { $0.method == "PUT" })
     }
 
-    private static let discount = LoyaltyProgramme(
-        id: "p", name: "Card", description: "About", isActive: true, autoEarnEnabled: false,
-        reward: LoyaltyReward(rewardType: "FIXED_DISCOUNT", rewardValue: 500, visitsRequired: 8, rewardName: "£5.00 off", minSpendPence: 1000)
+    /// Turned off, with a discount and an extra reward.
+    private static let paused = LoyaltyProgramme(
+        id: "p", name: "Card", description: "About", isActive: false, autoEarnEnabled: false, cooldown: "1h",
+        passAppearance: PassAppearance(coverUrl: "https://x.test/c.jpg", lockScreenMessage: "Hi"),
+        rewardTiers: [LoyaltyRewardTier(id: "main", rewardName: "£5.00 off", visitsRequired: 8, sortOrder: 0, rewardType: "FIXED_DISCOUNT", rewardValue: 500),
+                      LoyaltyRewardTier(id: "t2", rewardName: "Free cut", visitsRequired: 16, sortOrder: 1, rewardType: "CUSTOM", rewardValue: 0)]
     )
 
-    @Test func savingTheCardKeepsWhatTheAppDoesNotShow() async throws {
-        var body = ProgrammeSaveBody(Self.discount, isActive: true)
-        body.rename(reward: "£5.00 off")
-        try await api.saveLoyaltyProgramme(body)
+    @Test func savingAPausedCardDoesNotTurnItOn() async throws {
+        let saved = LoyaltyCardForm(Self.paused, businessName: "Two")
+        var form = saved
+        form.name = "New name"
+        try await api.saveLoyaltyCard(form.body(since: saved))
         let json = try #require(sent.last?.body)
-        #expect(json["description"] as? String == "About")
-        #expect(json["minSpendPence"] as? Int == 1000)
-        #expect(json["autoEarnEnabled"] as? Bool == false)
+        #expect(json["isActive"] == nil)
+        #expect(json["name"] as? String == "New name")
+        #expect(json["cooldown"] as? String == "1h") // shown as once a day, but not changed
         #expect(json["rewardType"] as? String == "FIXED_DISCOUNT")
         #expect(json["rewardValue"] as? Int == 500)
+        #expect((json["levels"] as? [Any])?.isEmpty == true) // nothing changed there
     }
 
-    @Test func renamingADiscountMakesItCustom() {
-        var body = ProgrammeSaveBody(Self.discount, isActive: true)
-        body.rename(reward: "Free cut")
-        #expect(body.rewardType == "CUSTOM")
-        #expect(body.rewardValue == 0)
-        #expect(body.minSpendPence == 1000)
+    @Test func turningStampsOffSendsNothingElse() async throws {
+        try await api.setStamps(on: false)
+        #expect(sent.last?.body == ["locationId": "loc-2", "isActive": false])
     }
 
-    @Test func unchangedTierKeepsItsDiscount() async throws {
-        let tier = LoyaltyRewardTier(id: "t", rewardName: "10% off", visitsRequired: 20, sortOrder: 1,
-                                     rewardType: "PERCENT_DISCOUNT", rewardValue: 10, minSpendPence: 300)
-        try await api.addRewardTier(programId: "p", tier: tier, saved: tier)
-        #expect(sent.last?.body?["rewardType"] as? String == "PERCENT_DISCOUNT")
-        #expect(sent.last?.body?["rewardValue"] as? Int == 10)
-        #expect(sent.last?.body?["minSpendPence"] as? Int == 300)
+    @Test func onlyChangedAndNewRewardsAreSent() throws {
+        let saved = LoyaltyCardForm(Self.paused, businessName: "")
+        var form = saved
+        form.rewards[1].stamps = 20
+        form.addReward()
+        form.rewards[2].kind = .percent
+        form.rewards[2].amount = "12,5"
+        let levels = form.body(since: saved).levels
+        #expect(levels == [.init(id: "t2", rewardType: "CUSTOM", rewardValue: 0, rewardName: "Free cut", visitsRequired: 20),
+                           .init(id: nil, rewardType: "PERCENT_DISCOUNT", rewardValue: 12.5, rewardName: "", visitsRequired: 40)])
+        #expect(form.problem == nil)
+        #expect(form.stampsWarning(since: saved) != nil)
+    }
 
-        var renamed = tier
-        renamed.rewardName = "Free cut"
-        try await api.addRewardTier(programId: "p", tier: renamed, saved: tier)
-        #expect(sent.last?.body?["rewardType"] as? String == "CUSTOM")
+    @Test func aSaveWhoseAnswerWasLostIsRecognised() {
+        var form = LoyaltyCardForm(Self.paused, businessName: "")
+        form.addReward()
+        form.rewards[2].name = "Free colour"
+        var stored = Self.paused
+        #expect(!LoyaltyCardForm(stored, businessName: "").isSameCard(as: form))
+        stored.rewardTiers?.append(LoyaltyRewardTier(id: "t3", rewardName: "Free colour", visitsRequired: 32, sortOrder: 2, rewardType: "CUSTOM", rewardValue: 0))
+        #expect(LoyaltyCardForm(stored, businessName: "").isSameCard(as: form))
+    }
+
+    @Test func aCardWithoutColoursShowsTheServersOwn() {
+        let form = LoyaltyCardForm(Self.paused, businessName: "")
+        #expect(form.look.bgColor == "#F6F8FC")
+        #expect(form.look.textColor == "#244054")
+        #expect(!form.isHardToRead)
+    }
+
+    @Test func whatCannotBeSavedIsSaid() {
+        var form = LoyaltyCardForm(nil, businessName: "Two")
+        #expect(form.problem != nil) // no reward yet
+        form.rewards[0].name = "Tea"
+        #expect(form.problem == nil)
+        form.showNearby = true
+        #expect(form.problem != nil) // nowhere to show it
+        form.place = (51.5, -0.12)
+        #expect(form.problem == nil)
+        form.rewards[0].kind = .percent
+        form.rewards[0].amount = "101"
+        #expect(form.problem != nil)
+    }
+
+    // MARK: Rewards and stamps
+
+    @Test func removingAnEarnedRewardAsksFirst() async throws {
+        reply { $0.body?["confirm"] as? Bool == true ? (200, "{}") : (409, #"{"error":"rewards_waiting","members":3}"#) }
+        #expect(try await api.removeReward("t2", confirm: false) == 3)
+        #expect(try await api.removeReward("t2", confirm: true) == nil)
+        #expect(sent.last?.method == "DELETE")
+        #expect(sent.last?.body == ["locationId": "loc-2", "id": "t2", "confirm": true])
+    }
+
+    @Test func aFailedRemovalIsNotHidden() async {
+        reply { _ in (500, #"{"error":"Failed to delete tier."}"#) }
+        await #expect(throws: APIError.self) { _ = try await api.removeReward("t2", confirm: false) }
+    }
+
+    @Test func aStampTooSoonIsAskedAbout() async throws {
+        reply { $0.body?["force"] as? Bool == true ? (200, #"{"success":true,"visitCount":5}"#)
+            : (422, #"{"error":"cooldown","visitCount":4,"lastStampAt":"2026-12-27T09:00:00+00:00","cooldown":"12h"}"#) }
+        #expect(try await api.stampCustomer("c1", anyway: false) == .tooSoon(last: "2026-12-27T09:00:00+00:00", cooldown: "12h"))
+        #expect(try await api.stampCustomer("c1", anyway: true) == .added(visitCount: 5))
+        reply { _ in (422, #"{"error":"already_today","visitCount":4}"#) }
+        #expect(try await api.stampCustomer("c1", anyway: true) == .refused(code: "already_today"))
+    }
+
+    @Test(arguments: [("ok", LoyaltyRedeemResult.used), ("duplicate", .used), ("none_available", .noneReady), ("reward_not_found", .removed)])
+    func usingARewardReadsTheStatusNotTheCode(status: String, expected: LoyaltyRedeemResult) async throws {
+        reply { _ in (200, #"{"status":"\#(status)","rewardsAvailable":null}"#) }
+        #expect(try await api.redeemReward("r", customerId: "c1", requestId: "q") == expected)
+        #expect(sent.last?.path == "/api/loyalty/customers/c1/redeem")
+        #expect(sent.last?.body == ["locationId": "loc-2", "rewardDefinitionId": "r", "requestId": "q"])
+    }
+
+    @Test func aCustomersRewardsAreRead() async throws {
+        reply { _ in (200, #"{"history":[{"type":"reward_redeemed","actor":"staff","byName":"Ana","rewardName":"Free polish","date":"2026-12-27T18:20:00+00:00"}],"membership":{"visit_count":12,"updated_at":"2026-12-27T18:20:00+00:00"},"rewards":[{"rewardDefinitionId":"r","rewardName":"Free polish","visitsRequired":5,"earned":2,"redeemed":1,"available":1,"progress":2}]}"#) }
+        let detail = try await api.loyaltyCustomer("c1")
+        #expect(detail.membership?.visitCount == 12)
+        #expect(detail.rewards?.first?.available == 1)
+        #expect(detail.rewards?.first?.progress == 2)
+        #expect(detail.history.first?.byName == "Ana")
     }
 
     @Test func joinedDateIsRead() async throws {
         reply { _ in (200, #"{"customers":[{"id":"m","customer_id":"c","joined_at":"2026-12-01T10:00:00Z"}],"total":1}"#) }
         let page = try await api.loyaltyCustomers(search: "", offersOnly: false)
         let customer = try #require(page.customers.first)
-        #expect(LoyaltyCustomerSummary(customer, maxVisits: 10).createdAt == "2026-12-01T10:00:00Z")
+        #expect(LoyaltyCustomerSummary(customer)?.createdAt == "2026-12-01T10:00:00Z")
+        #expect(LoyaltyCustomerSummary(customer)?.customerId == "c") // not the membership's id
     }
 
     // MARK: Scanner

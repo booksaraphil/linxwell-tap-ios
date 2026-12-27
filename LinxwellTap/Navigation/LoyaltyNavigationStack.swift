@@ -20,10 +20,8 @@ struct LoyaltyNavigationStack: View {
                         LoyaltyCustomerSettingsView()
                     case .insights:
                         LoyaltyInsightsView()
-                    case .rewards:
-                        LoyaltyRewardsView()
                     case .stampCard:
-                        LoyaltyStampCardView()
+                        LoyaltyCardView()
                     case .campaigns:
                         LoyaltyCampaignsView()
                     case .automations:
@@ -41,7 +39,6 @@ enum LoyaltyRoute: Hashable {
     case customerDetail(LoyaltyCustomerSummary)
     case customerSettings
     case insights
-    case rewards
     case stampCard
     case campaigns
     case automations

@@ -164,7 +164,7 @@ final class APIClient {
                 "\(method.rawValue, privacy: .public) \(path, privacy: .public) → \(http.statusCode) auth=\(request.value(forHTTPHeaderField: "Authorization") != nil) guest=\(request.value(forHTTPHeaderField: "x-guest-token") != nil) body=\(String(decoding: data.prefix(300), as: UTF8.self), privacy: .public)"
             )
             #endif
-            throw APIError.httpError(status: http.statusCode, path: path, message: Self.errorMessage(from: data))
+            throw APIError.httpError(status: http.statusCode, path: path, message: Self.errorMessage(from: data), body: data)
         }
         return data
     }
@@ -298,7 +298,7 @@ enum APIError: LocalizedError {
     case invalidResponse
     /// The account has no location yet, so there is nothing to load loyalty for.
     case noLocation
-    case httpError(status: Int, path: String, message: String?)
+    case httpError(status: Int, path: String, message: String?, body: Data)
     case decoding(path: String, underlying: Error)
 
     var errorDescription: String? {
@@ -309,7 +309,7 @@ enum APIError: LocalizedError {
             return "Invalid server response"
         case .noLocation:
             return t("tapMobile.locations.emptyBody")
-        case .httpError(let status, let path, let message):
+        case .httpError(let status, let path, let message, _):
             return message ?? "API error \(status) on \(path)"
         case .decoding:
             return t("mobile.common.error")
@@ -317,8 +317,14 @@ enum APIError: LocalizedError {
     }
 
     var statusCode: Int? {
-        if case .httpError(let status, _, _) = self { return status }
+        if case .httpError(let status, _, _, _) = self { return status }
         return nil
+    }
+
+    /// What the server said with a refusal, such as when the last stamp was.
+    func details<T: Decodable>(_ type: T.Type) -> T? {
+        guard case .httpError(_, _, _, let body) = self else { return nil }
+        return try? JSONDecoder().decode(type, from: body)
     }
 }
 

@@ -45,48 +45,6 @@ struct LoyaltyProgramme: Codable, Hashable {
     var rewardTiers: [LoyaltyRewardTier]?
 }
 
-/// Full PUT body for `/api/loyalty/programme`. The API replaces every field and resets
-/// the ones left out, so start from the loaded programme and change only what was edited.
-struct ProgrammeSaveBody: Encodable {
-    var name: String
-    var description: String?
-    var isActive: Bool
-    var autoEarnEnabled: Bool
-    var rewardType: String
-    var rewardValue: Double
-    var visitsRequired: Int
-    var rewardName: String
-    var minSpendPence: Int
-    var cooldown: String?
-    var showNearby: Bool?
-    var passAppearance: PassAppearance?
-
-    /// `programme` as it is, or the defaults for a new one.
-    init(_ programme: LoyaltyProgramme?, isActive: Bool) {
-        name = programme?.name.nilIfBlank ?? "Rewards"
-        description = programme?.description
-        self.isActive = isActive
-        autoEarnEnabled = programme?.autoEarnEnabled ?? true
-        rewardType = programme?.reward?.rewardType ?? "CUSTOM"
-        rewardValue = programme?.reward?.rewardValue ?? 0
-        visitsRequired = programme?.reward?.visitsRequired ?? 10
-        rewardName = programme?.reward?.rewardName?.nilIfBlank ?? "Reward"
-        minSpendPence = programme?.reward?.minSpendPence ?? 0
-        cooldown = programme?.cooldown
-        showNearby = programme?.showNearby
-        passAppearance = programme?.passAppearance
-    }
-
-    /// The app edits rewards as text. An unchanged name keeps a discount a discount;
-    /// a new name makes it a custom reward.
-    mutating func rename(reward newName: String) {
-        guard newName != rewardName else { return }
-        rewardName = newName
-        rewardType = "CUSTOM"
-        rewardValue = 0
-    }
-}
-
 struct LoyaltyInsightsStats: Decodable, Hashable {
     var newCustomers: Int
     var stampsGiven: Int
@@ -100,11 +58,32 @@ struct TimeseriesPoint: Decodable, Hashable, Identifiable {
     var id: String { date }
 }
 
+/// Someone who collected the most in the period.
+struct LoyaltyTopCustomer: Decodable, Hashable, Identifiable {
+    var membershipId: String
+    var customerId: String
+    var name: String?
+    var stamps: Int
+    var rewards: Int
+    var id: String { membershipId }
+}
+
+struct LoyaltyActivity: Decodable, Hashable, Identifiable {
+    var id: String
+    var type: String
+    var date: String
+    var customerId: String
+    var name: String?
+    var rewardName: String?
+    var byName: String?
+}
+
 struct LoyaltyInsightsResponse: Decodable {
     var stats: LoyaltyInsightsStats
     var timeseries: [TimeseriesPoint]?
     var stampsTimeseries: [TimeseriesPoint]?
     var rewardsTimeseries: [TimeseriesPoint]?
+    var topMembers: [LoyaltyTopCustomer]?
 }
 
 // MARK: - Customers (use-loyalty-customers.ts)
@@ -130,6 +109,8 @@ struct LoyaltyCustomer: Decodable, Identifiable, Hashable {
     var email: String?
     var marketingOptIn: Bool?
     var customers: Contact?
+    /// Ready to use now, over every reward on the card.
+    var rewardsAvailable: Int?
 
     var displayFirstName: String { firstName?.nilIfBlank ?? customers?.firstName ?? "" }
     var displayEmail: String { email?.nilIfBlank ?? customers?.email ?? "" }
@@ -141,39 +122,75 @@ struct LoyaltyCustomer: Decodable, Identifiable, Hashable {
 struct LoyaltyCustomersResponse: Decodable {
     var customers: [LoyaltyCustomer]
     var total: Int?
-    var maxVisits: Int?
 }
 
 /// Data passed to the detail screen (RN passes these as route params).
 struct LoyaltyCustomerSummary: Hashable {
     var customerId: String
     var firstName: String
-    var email: String
-    var visitCount: Int
-    var marketingOptIn: Bool
-    var status: String
+    var email = ""
+    var marketingOptIn = false
+    var status = ""
     var createdAt: String?
     var lastStampAt: String?
-    var maxVisits: Int
 
-    init(_ customer: LoyaltyCustomer, maxVisits: Int) {
-        customerId = customer.customerId?.nilIfBlank ?? customer.id
+    /// Nil without a `customerId`: the row's own id is the membership's, which the routes don't take.
+    init?(_ customer: LoyaltyCustomer) {
+        guard let id = customer.customerId?.nilIfBlank else { return nil }
+        customerId = id
         firstName = customer.displayFirstName
         email = customer.displayEmail
-        visitCount = customer.visitCount ?? 0
         marketingOptIn = customer.marketingOptIn ?? customer.customers?.marketingOptIn ?? false
         status = customer.status ?? ""
         createdAt = customer.joinedAt ?? customer.createdAt
         lastStampAt = customer.lastStampAt?.nilIfBlank
-        self.maxVisits = max(maxVisits, 1)
+    }
+
+    /// From a list that only has their name.
+    init(customerId: String, name: String?) {
+        self.customerId = customerId
+        firstName = name ?? ""
     }
 }
 
+/// `actor` is a code, so it isn't read.
 struct LoyaltyHistoryEntry: Decodable, Hashable {
     var type: String
-    var actor: String?
+    var byName: String?
+    var rewardName: String?
     var date: String
 }
+
+/// What someone has of one reward on the card.
+struct LoyaltyRewardBalance: Decodable, Hashable, Identifiable {
+    var rewardDefinitionId: String
+    var rewardName: String
+    var visitsRequired: Int
+    var earned: Int
+    var redeemed: Int
+    /// Earned and not used yet.
+    var available: Int
+    /// Stamps towards the next one.
+    var progress: Int
+    var id: String { rewardDefinitionId }
+}
+
+struct LoyaltyCustomerDetail: Decodable {
+    struct Membership: Decodable { var visitCount: Int }
+    var history: [LoyaltyHistoryEntry]
+    /// Nil: they don't have this location's card.
+    var membership: Membership?
+    var rewards: [LoyaltyRewardBalance]?
+}
+
+enum LoyaltyStampResult: Equatable {
+    case added(visitCount: Int)
+    /// Sooner than the card's stamp frequency. Nothing was added; the owner can add it anyway.
+    case tooSoon(last: String?, cooldown: String?)
+    case refused(code: String)
+}
+
+enum LoyaltyRedeemResult: Equatable { case used, noneReady, removed }
 
 // MARK: - Segments (use-customer-settings.ts)
 
@@ -322,23 +339,16 @@ extension APIClient {
     private struct SegmentsResponse: Decodable { let segments: LoyaltySegments }
     private struct CampaignsResponse: Decodable { let campaigns: [LoyaltyCampaign] }
     private struct AutomationsResponse: Decodable { let automations: [LoyaltyAutomation] }
-    private struct HistoryResponse: Decodable { let history: [LoyaltyHistoryEntry] }
+    private struct ActivityResponse: Decodable { let activity: [LoyaltyActivity] }
+    private struct ActiveBody: Encodable { let isActive: Bool }
+    private struct StampBody: Encodable { let force: Bool }
     private struct StampResponse: Decodable { let visitCount: Int }
-    private struct RewardBody: Encodable { let rewardText: String; let validDays: Int }
+    private struct StampRefusal: Decodable { let error: String; let lastStampAt: String?; let cooldown: String? }
+    private struct RedeemBody: Encodable { let rewardDefinitionId: String; let requestId: String }
+    private struct RedeemResponse: Decodable { let status: String }
+    private struct RemoveRewardBody: Encodable { let id: String; let confirm: Bool }
+    private struct RemoveRewardRefusal: Decodable { let error: String; let members: Int? }
     private struct PreviewEmailBody: Encodable { let automationType: String }
-    private struct TierBody: Encodable {
-        let programId: String
-        let sortOrder: Int
-        var rewardName: String?
-        var rewardType: String?
-        var rewardValue: Double?
-        var visitsRequired: Int?
-        var minSpendPence: Int?
-    }
-    private struct ProgrammeSaveResponse: Decodable {
-        struct Saved: Decodable { let id: String? }
-        let programme: Saved?
-    }
     private struct UploadResponse: Decodable { let url: String }
 
     private func inCurrentLocation<Body: Encodable>(_ body: Body) async throws -> LocationScoped<Body> {
@@ -350,33 +360,28 @@ extension APIClient {
         return response.programme
     }
 
-    /// Saves the programme and returns its id (new programmes get one from the server).
-    @discardableResult
-    func saveLoyaltyProgramme(_ body: ProgrammeSaveBody) async throws -> String? {
+    /// Saves the whole card, extra rewards included. Stamps stay on or off as they are; a new card starts on.
+    func saveLoyaltyCard(_ body: LoyaltyCardBody) async throws {
+        try await send("/api/loyalty/programme", method: .put, body: try await inCurrentLocation(body))
+    }
+
+    /// Turns stamps on or off, and nothing else.
+    func setStamps(on: Bool) async throws {
+        try await send("/api/loyalty/programme", method: .put, body: try await inCurrentLocation(ActiveBody(isActive: on)))
+    }
+
+    /// Removes an extra reward. Returns how many customers have earned it and not used it when it wasn't
+    /// removed because of them: ask, then `confirm`.
+    func removeReward(_ id: String, confirm: Bool) async throws -> Int? {
         do {
-            let response: ProgrammeSaveResponse = try await put("/api/loyalty/programme", body: try await inCurrentLocation(body))
-            return response.programme?.id
-        } catch APIError.decoding {
-            // Saved, but the response carried no programme payload.
+            try await send("/api/loyalty/programme/tiers", method: .delete, body: try await inCurrentLocation(RemoveRewardBody(id: id, confirm: confirm)))
             return nil
+        } catch let error as APIError where error.statusCode == 409 {
+            guard let refusal = error.details(RemoveRewardRefusal.self), refusal.error == "rewards_waiting" else { throw error }
+            return refusal.members ?? 1
+        } catch let error as APIError where error.statusCode == 404 {
+            return nil // already gone
         }
-    }
-
-    /// `saved` is the tier as loaded: an unchanged name keeps its discount (see `rename(reward:)`).
-    func addRewardTier(programId: String, tier: LoyaltyRewardTier, saved: LoyaltyRewardTier?) async throws {
-        let name = tier.rewardName.trimmed
-        let keepsReward = saved?.rewardName.trimmed == name
-        try await send("/api/loyalty/programme/tiers", method: .post, body: TierBody(
-            programId: programId, sortOrder: tier.sortOrder, rewardName: name,
-            rewardType: (keepsReward ? saved?.rewardType : nil) ?? "CUSTOM",
-            rewardValue: (keepsReward ? saved?.rewardValue : nil) ?? 0,
-            visitsRequired: tier.visitsRequired, minSpendPence: saved?.minSpendPence ?? 0
-        ))
-    }
-
-    func deleteRewardTier(programId: String, sortOrder: Int) async throws {
-        // DELETE with a JSON body, as the RN app sends it.
-        try await send("/api/loyalty/programme/tiers", method: .delete, body: TierBody(programId: programId, sortOrder: sortOrder))
     }
 
     func loyaltyInsights(period: String) async throws -> LoyaltyInsightsResponse {
@@ -392,19 +397,40 @@ extension APIClient {
         ]))
     }
 
-    func loyaltyHistory(customerId: String) async throws -> [LoyaltyHistoryEntry] {
-        let response: HistoryResponse = try await get("/api/loyalty/customers/\(customerId)/history")
-        return response.history
+    /// The newest first, at this location.
+    func loyaltyActivity(limit: Int) async throws -> [LoyaltyActivity] {
+        let response: ActivityResponse = try await get(queryPath("/api/loyalty/activity", [("limit", String(limit))]))
+        return response.activity
     }
 
-    func stampCustomer(_ customerId: String) async throws -> Int {
-        let response: StampResponse = try await post("/api/loyalty/customers/\(customerId)/stamp", body: try await inCurrentLocation(EmptyBody()))
-        return response.visitCount
+    func loyaltyCustomer(_ customerId: String) async throws -> LoyaltyCustomerDetail {
+        try await get("/api/loyalty/customers/\(customerId)/history")
     }
 
-    func sendReward(customerId: String, rewardText: String, validDays: Int) async throws {
-        try await send("/api/loyalty/customers/\(customerId)/reward", method: .post,
-                       body: RewardBody(rewardText: rewardText, validDays: validDays))
+    /// `anyway`: although it's sooner than the stamp frequency. The route can't tell a repeat, so after a lost
+    /// connection load the customer and look at their stamps; never send it again by itself.
+    func stampCustomer(_ customerId: String, anyway: Bool) async throws -> LoyaltyStampResult {
+        do {
+            let response: StampResponse = try await post("/api/loyalty/customers/\(customerId)/stamp",
+                                                         body: try await inCurrentLocation(StampBody(force: anyway)))
+            return .added(visitCount: response.visitCount)
+        } catch let error as APIError where error.statusCode == 422 {
+            guard let refusal = error.details(StampRefusal.self) else { throw error }
+            return refusal.error == "cooldown" ? .tooSoon(last: refusal.lastStampAt, cooldown: refusal.cooldown) : .refused(code: refusal.error)
+        }
+    }
+
+    /// Uses one reward; it can't be undone. Keep `requestId` when trying again after a lost connection: the
+    /// server uses the reward once for each.
+    func redeemReward(_ rewardId: String, customerId: String, requestId: String) async throws -> LoyaltyRedeemResult {
+        let response: RedeemResponse = try await post("/api/loyalty/customers/\(customerId)/redeem", body: try await inCurrentLocation(
+            RedeemBody(rewardDefinitionId: rewardId, requestId: requestId)))
+        switch response.status {
+        case "ok", "duplicate": return .used
+        case "none_available": return .noneReady
+        case "reward_not_found": return .removed
+        default: throw APIError.invalidResponse
+        }
     }
 
     func deleteLoyaltyCustomer(_ customerId: String) async throws {
@@ -453,11 +479,12 @@ extension APIClient {
         try await send("/api/loyalty/send-preview-email", method: .post, body: PreviewEmailBody(automationType: type.rawValue))
     }
 
-    /// Uploads a pass logo / cover via `/api/branding/upload` and returns its URL.
-    func uploadBrandingImage(_ data: Data, type: String) async throws -> String {
+    /// Uploads a logo or cover via `/api/branding/upload` and returns its URL. The card's logo is a PNG: a JPEG
+    /// has no transparency.
+    func uploadBrandingImage(_ data: Data, type: String, isPNG: Bool = false) async throws -> String {
         let response: UploadResponse = try await upload(
-            "/api/branding/upload", fileData: data, fileName: "\(type).jpg",
-            mimeType: "image/jpeg", fields: ["type": type]
+            "/api/branding/upload", fileData: data, fileName: "\(type).\(isPNG ? "png" : "jpg")",
+            mimeType: isPNG ? "image/png" : "image/jpeg", fields: ["type": type]
         )
         return response.url
     }

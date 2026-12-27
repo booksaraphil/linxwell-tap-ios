@@ -30,9 +30,11 @@ func t(_ key: String, _ params: [String: CustomStringConvertible] = [:]) -> Stri
 }
 
 /// Like `t`, but returns `fallback` when the key has no translation.
-func t(_ key: String, default fallback: String) -> String {
+func t(_ key: String, default fallback: String, _ params: [String: CustomStringConvertible] = [:]) -> String {
     let value = L10n.lookup(key)
-    return value == key ? fallback : value
+    return params.reduce(value == key ? fallback : value) {
+        $0.replacingOccurrences(of: "{{\($1.key)}}", with: $1.value.description)
+    }
 }
 
 enum L10n {

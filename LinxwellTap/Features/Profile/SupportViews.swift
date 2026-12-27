@@ -77,7 +77,7 @@ enum SupabaseREST {
 
 /// The `error` text from a `/api/support/tickets…` response (e.g. "This ticket is closed."), if any.
 private func serverMessage(_ error: Error) -> String? {
-    if case .httpError(_, _, let message)? = error as? APIError { return message }
+    if case .httpError(_, _, let message, _)? = error as? APIError { return message }
     return nil
 }
 

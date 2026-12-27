@@ -18,13 +18,13 @@ Both apps call the same backend, `https://linxwell.app` (`apps/web/src/app/api/*
 2. [ ] **Support tickets: create / reply / mark-read fail.** `Features/Profile/SupportViews.swift` POSTs/PATCHes `/api/support/tickets…`, which doesn't exist (reads go straight to Supabase tables `support_tickets`, `support_ticket_messages`). Fix: add the backend routes, or write via Supabase like reads.
 3. [ ] **Dead endpoint constants.** `APIRoutes.Onboarding.provision` (`/api/onboarding/provision`) and `APIRoutes.Account.delete` (`/api/account/delete`) don't exist on the backend. Remove them, and confirm account deletion still works (iOS currently sends an email request).
 4. [x] **Automation detail can switch an automation off.** If loading fails, `LoyaltyAutomationDetailView` shows defaults (toggle off); saving overwrites real settings. Show an error with Retry instead. (From `web-vs-ios.md` §2 P3.)
-5. [ ] **Silent load failures** look like "empty": `LoyaltyCampaignsView.loadCampaigns`, `DeviceDetailView.load` ("Device not found"), `LoyaltyCustomerDetailView.loadHistory`. Surface errors with Retry. (From `web-vs-ios.md` §3.)
+5. [ ] **Silent load failures** look like "empty": `LoyaltyCampaignsView.loadCampaigns`, `DeviceDetailView.load` ("Device not found"), ~~`LoyaltyCustomerDetailView.loadHistory`~~ (done). Surface errors with Retry. (From `web-vs-ios.md` §3.)
 
 ## On the web, missing in iOS
 
 6. [ ] **Devices:** 30-day tap counts on the list, analytics range (7/30/90d) on detail, change experience, disable/re-enable. Web: `apps/web/src/app/(portal)/taps/page.tsx`, `taps/[publicId]/page.tsx`; APIs `/api/analytics`, `/api/assign-experience`, `/api/status`, `/api/devices/:id`. iOS: `Features/Profile/DevicesViews.swift` (rename only).
 7. [ ] **Loyalty schemes:** multiple programmes per location, add for locations, delete. Web: `(portal)/loyalty/schemes/page.tsx`; APIs `/api/loyalty/schemes`, `/api/loyalty/delete`.
-8. [ ] **Loyalty programme editor:** tiers, images, business address lookup. Web: `(portal)/loyalty/edit/page.tsx`; APIs `/api/loyalty/programme`, `/api/loyalty/programme/tiers`, `/api/branding/upload`.
+8. [x] **Loyalty programme editor** (27 Dec 2026, one page as the website, `LoyaltyCardView`; not tested): tiers, images, business address lookup. Web: `(portal)/loyalty/edit/page.tsx`; APIs `/api/loyalty/programme`, `/api/loyalty/programme/tiers`, `/api/branding/upload`.
 9. [ ] **Scanner devices:** list + remove paired scanners (iOS can only pair). Web: `(portal)/loyalty/scanner-devices/page.tsx`; API `/api/scanner/devices`.
 10. [ ] **Services — copy menu to another location.** API `/api/services/copy-to-location`.
 11. [ ] **Services — menu preview + QR download page.** Web: `(portal)/services/[menuId]/preview/page.tsx`, `services/qr/page.tsx`.
