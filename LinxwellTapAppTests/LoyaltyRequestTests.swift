@@ -100,7 +100,7 @@ final class LoyaltyRequestTests {
                                                         validDays: 30, remindBeforeExpiry: true))
         _ = try await api.switchAutomation(.birthday, on: true)
         try await api.sendAutomationTest(AutomationUpdate(automationType: "birthday"))
-        try await api.setStamps(on: false)
+        try await api.openLoyaltyPass()
         #expect(try await api.stampCustomer("c1", anyway: false) == .added(visitCount: 3))
 
         let saves = sent.filter { $0.method != "GET" }
@@ -236,8 +236,59 @@ final class LoyaltyRequestTests {
     }
 
     @Test func turningStampsOffSendsNothingElse() async throws {
-        try await api.setStamps(on: false)
-        #expect(sent.last?.body == ["locationId": "loc-2", "isActive": false])
+        reply { _ in (200, #"{"stampsEnabled":false,"secondsLeft":300,"waitMessage":"You can switch again in 5 minutes."}"#) }
+        #expect(try await api.setStamps(on: false) == .switched(.init(stampsEnabled: false, secondsLeft: 300)))
+        #expect(sent.last?.method == "PUT")
+        #expect(sent.last?.path == "/api/loyalty/programme/stamps")
+        #expect(sent.last?.body == ["locationId": "loc-2", "stampsEnabled": false]) // never isActive: joining stays open
+    }
+
+    @Test func switchingTooSoonOrWithoutARewardIsAnAnswer() async throws {
+        reply { _ in (409, #"{"error":"too_soon","stampsEnabled":false,"secondsLeft":120,"waitMessage":"Later"}"#) }
+        #expect(try await api.setStamps(on: true) == .tooSoon(.init(stampsEnabled: false, secondsLeft: 120)))
+        reply { _ in (409, #"{"error":"no_reward","stampsEnabled":false,"secondsLeft":0,"waitMessage":null}"#) }
+        #expect(try await api.setStamps(on: true) == .noReward)
+        reply { _ in (500, #"{"error":"Failed to switch stamps."}"#) }
+        await #expect(throws: APIError.self) { _ = try await api.setStamps(on: true) }
+    }
+
+    @Test func theWaitIsRoundedUp() {
+        let now = Date.now
+        #expect([300, 241, 240, 1, 0, -5].map { LoyaltyStampsSection.minutes(until: now.addingTimeInterval($0), now: now) } == [5, 5, 4, 1, 0, 0])
+        #expect(LoyaltyStampsSection.minutes(until: nil, now: now) == 0)
+    }
+
+    @Test func onOrOffIsReadFromStampsNotFromTheCard() async throws {
+        reply { _ in (200, #"{"programme":{"id":"p","name":"Card","isActive":true,"stampsEnabled":false,"secondsLeft":90}}"#) }
+        let programme = try await api.loyaltyProgramme()
+        #expect(programme?.stampsOn == false && programme?.isActive == true && programme?.secondsLeft == 90)
+        #expect(!Self.paused.stampsOn) // an answer without it
+    }
+
+    @Test func aPassWithoutAStampCardSendsNoReward() async throws {
+        let new = LoyaltyCardForm(nil, businessName: "Two", stampCard: false)
+        #expect(new.rewards.isEmpty && new.problem == nil)
+        try await api.saveLoyaltyCard(new.body(since: new))
+        let json = try #require(sent.last?.body)
+        #expect(json["stampsEnabled"] as? Bool == false)
+        #expect(json["rewardName"] == nil && json["visitsRequired"] == nil)
+    }
+
+    @Test func aFirstRewardMakesItAStampCard() {
+        let pass = LoyaltyProgramme(id: "p", name: "Pass", isActive: true, stampsEnabled: false, rewardTiers: [])
+        let saved = LoyaltyCardForm(pass, businessName: "")
+        var form = saved
+        #expect(form.problem != nil) // its reward has no name yet
+        form.rewards[0].name = "Tea"
+        #expect(form.body(since: saved).stampsEnabled == true)
+        let card = LoyaltyCardForm(Self.paused, businessName: "")
+        #expect(card.body(since: card).stampsEnabled == nil) // saving leaves stamps as they are
+    }
+
+    @Test func whatIsSaidAfterAStamp() {
+        #expect(stampedText(name: "Ana", tripStamps: 4, tripLength: 6) == "Ana now has 4 of 6 stamps.")
+        #expect(stampedText(name: "Ana", tripStamps: 0, tripLength: 6).contains("finished"))
+        #expect(stampedText(name: "Ana", tripStamps: nil, tripLength: nil).contains("another stamp"))
     }
 
     @Test func onlyChangedAndNewRewardsAreSent() throws {
@@ -287,17 +338,17 @@ final class LoyaltyRequestTests {
 
     // MARK: Rewards and stamps
 
-    @Test func removingAnEarnedRewardAsksFirst() async throws {
-        reply { $0.body?["confirm"] as? Bool == true ? (200, "{}") : (409, #"{"error":"rewards_waiting","members":3}"#) }
-        #expect(try await api.removeReward("t2", confirm: false) == 3)
-        #expect(try await api.removeReward("t2", confirm: true) == nil)
+    @Test func removingARewardSendsOnlyWhichOne() async throws {
+        try await api.removeReward("t2")
         #expect(sent.last?.method == "DELETE")
-        #expect(sent.last?.body == ["locationId": "loc-2", "id": "t2", "confirm": true])
+        #expect(sent.last?.body == ["locationId": "loc-2", "id": "t2"])
+        reply { _ in (404, #"{"error":"not_found"}"#) }
+        try await api.removeReward("t2") // already gone
     }
 
     @Test func aFailedRemovalIsNotHidden() async {
         reply { _ in (500, #"{"error":"Failed to delete tier."}"#) }
-        await #expect(throws: APIError.self) { _ = try await api.removeReward("t2", confirm: false) }
+        await #expect(throws: APIError.self) { try await api.removeReward("t2") }
     }
 
     @Test func aStampTooSoonIsAskedAbout() async throws {
@@ -323,6 +374,7 @@ final class LoyaltyRequestTests {
         #expect(detail.membership?.visitCount == 12)
         #expect(detail.rewards?.first?.available == 1)
         #expect(detail.rewards?.first?.progress == 2)
+        #expect(detail.rewards?.first?.onCard == nil && detail.tripLength == nil) // an older answer
         #expect(detail.history.first?.byName == "Ana")
     }
 
@@ -353,20 +405,42 @@ final class LoyaltyRequestTests {
         scannerServer(active: "token-1")
         KeychainManager.set(KeychainManager.scannerDeviceTokenKey, value: "theirs")
         KeychainManager.set(KeychainManager.scannerDeviceUserKey, value: "user-9")
-        #expect(try await api.awardStamp(publicId: "x") == 4)
+        try await api.awardStamp(publicId: "x")
         #expect(!sent.contains { $0.body?["deviceToken"] as? String == "theirs" })
         // Kept for next time.
-        #expect(try await api.awardStamp(publicId: "x") == 4)
+        try await api.awardStamp(publicId: "x")
         #expect(sent.filter { $0.path == APIRoutes.Scanner.mobilePair }.count == 1)
     }
 
     @Test func removedPhonePairsAgainOnce() async throws {
         scannerServer(active: "token-2")
-        #expect(try await api.awardStamp(publicId: "x") == 4)
+        try await api.awardStamp(publicId: "x")
 
         scannerServer(active: "none")
-        await #expect(throws: APIError.self) { _ = try await api.awardStamp(publicId: "x") }
+        await #expect(throws: APIError.self) { try await api.awardStamp(publicId: "x") }
         #expect(sent.filter { $0.path == APIRoutes.Scanner.award }.count == 2) // no endless retry
+    }
+
+    @Test func aScanSaysWhereTheyAreAndWhatIsReady() async throws {
+        KeychainManager.set(KeychainManager.scannerDeviceTokenKey, value: "mine")
+        KeychainManager.set(KeychainManager.scannerDeviceUserKey, value: "user-1")
+        reply { _ in (200, #"{"displayName":"Ana","visitCount":10,"visitsRequired":3,"rewardDisplay":"Tea","programmeName":"Card","publicId":"x","stampsEnabled":true,"stampsMessage":null,"tripStamps":4,"tripLength":6,"stampsToGo":2,"rewardsAvailable":2,"rewards":[{"rewardDefinitionId":"a","rewardName":"Tea","earned":2,"redeemed":1,"available":1,"progress":3,"visitsRequired":3,"stampsToGo":5,"earnedThisTrip":true,"onCard":true},{"rewardDefinitionId":"b","rewardName":"Cake","earned":1,"redeemed":1,"available":0,"progress":4,"visitsRequired":6,"stampsToGo":2,"earnedThisTrip":false,"onCard":true},{"rewardDefinitionId":"c","rewardName":"Old","earned":1,"redeemed":0,"available":1,"progress":5,"visitsRequired":5,"stampsToGo":0,"earnedThisTrip":false,"onCard":false}]}"#) }
+        let card = try await api.scanLoyaltyCard("code")
+        #expect(card.tripStamps == 4 && card.tripLength == 6)
+        #expect(card.ready.map(\.id) == ["a", "c"]) // one no longer on the card too
+        #expect(card.next?.id == "b")
+        #expect(card.readyCount == 2)
+    }
+
+    @Test func usingAScannedRewardKeepsItsRequest() async throws {
+        KeychainManager.set(KeychainManager.scannerDeviceTokenKey, value: "mine")
+        KeychainManager.set(KeychainManager.scannerDeviceUserKey, value: "user-1")
+        reply { _ in (200, #"{"success":true,"rewardsAvailable":0}"#) }
+        #expect(try await api.redeemScannedReward("r", publicId: "x", requestId: "q") == .used)
+        #expect(sent.last?.path == "/api/scanner/redeem")
+        #expect(sent.last?.body == ["deviceToken": "mine", "publicId": "x", "rewardDefinitionId": "r", "requestId": "q"])
+        reply { _ in (422, #"{"error":"none_available","message":"Gone"}"#) }
+        #expect(try await api.redeemScannedReward("r", publicId: "x", requestId: "q") == .noneReady)
     }
 
     // MARK: Messages

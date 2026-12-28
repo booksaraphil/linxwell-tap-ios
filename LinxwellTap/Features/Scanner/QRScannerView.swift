@@ -10,6 +10,12 @@ struct QRScannerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(APIClient.self) private var api
     @State private var scanState: ScanState = .scanning
+    /// What the camera read, to look at the card again after a change.
+    @State private var code = ""
+    @State private var isWorking = false
+    @State private var use: RewardUse?
+    /// The answer was lost: trying again keeps the same request, so the reward is used once.
+    @State private var lostUse: RewardUse?
     @State private var cameraPermission: AVAuthorizationStatus = .notDetermined
 
     var body: some View {
@@ -34,6 +40,22 @@ struct QRScannerView: View {
         }
         .background(Color.black)
         .task { checkPermission() }
+        .alert(cardText("useTitle", "Use this reward?"), isPresented: shown($use), presenting: use) { use in
+            Button(cardText("use", "Use reward")) { Task { await redeem(use) } }
+            Button(t("mobile.common.cancel"), role: .cancel) {}
+        } message: { use in
+            Text(cardText("useBody", "{{reward}} for {{name}}. This can't be undone.", ["reward": use.reward.rewardName, "name": use.card.displayName]))
+        }
+        .alert(cardText("lostTitle", "No answer"), isPresented: shown($lostUse), presenting: lostUse) { use in
+            Button(cardText("tryAgain", "Try again")) { Task { await redeem(use) } }
+            Button(t("mobile.common.close"), role: .cancel) { scanState = .scanning }
+        } message: { _ in
+            Text(cardText("lostBody", "We couldn't tell whether the reward was used. Try again: it's only ever used once."))
+        }
+    }
+
+    private func shown<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
+        Binding { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
     }
 
     // MARK: - Permission views
@@ -144,13 +166,16 @@ struct QRScannerView: View {
         case .result(let result):
             ScanResultCard(
                 result: result,
-                onAward: { awardStamp(result) },
+                isWorking: isWorking,
+                onAward: { Task { await awardStamp(result) } },
+                onUse: { use = RewardUse(card: result, reward: $0) },
                 onDismiss: { scanState = .scanning }
             )
 
-        case .awarded(let result):
-            AwardSuccessCard(
-                result: result,
+        case .done(let done):
+            ScanDoneCard(
+                done: done,
+                onBack: done.now.map { card in { scanState = .result(card) } },
                 onScanAnother: { scanState = .scanning }
             )
 
@@ -205,6 +230,7 @@ struct QRScannerView: View {
 
     private func handleScan(_ code: String) {
         guard case .scanning = scanState else { return }
+        self.code = code
         scanState = .loading
 
         // Haptic feedback
@@ -223,17 +249,42 @@ struct QRScannerView: View {
         }
     }
 
-    private func awardStamp(_ result: ScanResult) {
-        Task {
-            do {
-                var updated = result
-                updated.visitCount = try await api.awardStamp(publicId: result.publicId)
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                scanState = .awarded(updated)
-            } catch {
-                scanState = .error(error.localizedDescription)
-            }
+    private func awardStamp(_ card: ScanResult) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await api.awardStamp(publicId: card.publicId)
+            await finish(card, usedReward: nil)
+        } catch let error as APIError where (400..<500).contains(error.statusCode ?? 0) {
+            scanState = .error(error.localizedDescription)
+        } catch {
+            scanState = .error(cardText("scanUnknown", "We couldn't tell whether the stamp was added. Scan the card again and check their stamps before you add another."))
         }
+    }
+
+    private func redeem(_ use: RewardUse) async {
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            switch try await api.redeemScannedReward(use.reward.id, publicId: use.card.publicId, requestId: use.requestId) {
+            case .used: await finish(use.card, usedReward: use.reward.rewardName)
+            case .noneReady: scanState = .error(cardText("noneReady", "This reward isn't ready any more. It may have been used on another phone."))
+            case .removed: scanState = .error(cardText("rewardGone", "They don't have this reward any more."))
+            }
+        } catch let error as APIError where (400..<500).contains(error.statusCode ?? 0) {
+            scanState = .error(error.localizedDescription)
+        } catch {
+            lostUse = use
+        }
+    }
+
+    /// The card is read again for the new numbers; without them it still says what was done.
+    private func finish(_ card: ScanResult, usedReward: String?) async {
+        let now = try? await api.scanLoyaltyCard(code)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        scanState = .done(ScanDone(name: card.displayName, usedReward: usedReward, readyBefore: card.readyCount, now: now))
     }
 }
 
@@ -243,7 +294,7 @@ private enum ScanState {
     case scanning
     case loading
     case result(ScanResult)
-    case awarded(ScanResult)
+    case done(ScanDone)
     case error(String)
 }
 
@@ -253,141 +304,161 @@ struct ScanResult: Decodable {
     let publicId: String
     let displayName: String
     let programmeName: String
-    var visitCount: Int
-    let visitsRequired: Int
-    let rewardDisplay: String
+    /// While stamps are off there are none to show or add; rewards they've earned can still be used.
+    let stampsEnabled: Bool?
+    let stampsMessage: String?
+    /// Where they are on the card.
+    let tripStamps: Int?
+    let tripLength: Int?
+    let rewards: [LoyaltyRewardBalance]?
+
+    var stampsOn: Bool { stampsEnabled ?? true }
+    var ready: [LoyaltyRewardBalance] { (rewards ?? []).filter { $0.available > 0 } }
+    var readyCount: Int { ready.reduce(0) { $0 + $1.available } }
+    /// The nearest one still to earn on this card.
+    var next: LoyaltyRewardBalance? {
+        (rewards ?? []).filter { $0.onCard != false && $0.earnedThisTrip != true }.min { $0.visitsRequired < $1.visitsRequired }
+    }
+}
+
+private struct RewardUse {
+    let card: ScanResult
+    let reward: LoyaltyRewardBalance
+    let requestId = UUID().uuidString.lowercased()
+}
+
+private struct ScanDone {
+    let name: String
+    /// Nil after a stamp.
+    let usedReward: String?
+    let readyBefore: Int
+    /// Nil when the card couldn't be read again.
+    let now: ScanResult?
+
+    var earnedOne: Bool { usedReward == nil && (now?.readyCount ?? 0) > readyBefore }
 }
 
 // MARK: - Result cards
 
-private struct ScanResultCard: View {
-    let result: ScanResult
-    let onAward: () -> Void
-    let onDismiss: () -> Void
+/// A dark card over the camera. Scrolls when it doesn't fit: large text, or many rewards.
+private struct ScanCard<Content: View>: View {
+    @ViewBuilder let content: Content
 
     var body: some View {
         ZStack {
             Color.black.opacity(0.6).ignoresSafeArea()
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text(result.displayName)
-                    .font(.appBody)
-                    .fontWeight(.bold)
-                    .foregroundStyle(.white)
-                Text(result.programmeName)
-                    .font(.appCaption)
-                    .foregroundStyle(.secondary)
-
-                // Progress bar
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("\(result.visitCount)/\(result.visitsRequired) stamps")
-                            .font(.appSmall)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(result.rewardDisplay)
-                            .font(.appSmall)
-                            .foregroundStyle(.secondary)
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Color(uiColor: .systemGray5))
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Theme.brandBlue)
-                                .frame(width: geo.size.width * progress)
-                        }
-                    }
-                    .frame(height: 12)
-                }
-
-                let remaining = max(result.visitsRequired - result.visitCount, 0)
-                if remaining > 0 {
-                    Text("\(remaining) more until reward")
-                        .font(.appSmall)
-                        .foregroundStyle(.secondary)
-                }
-
-                // Buttons
-                HStack(spacing: 12) {
-                    Button("Cancel") { onDismiss() }
-                        .font(.appCaption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Color(uiColor: .systemGray5).opacity(0.3))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                    Button("Award Stamp") { onAward() }
-                        .font(.appCaption)
-                        .fontWeight(.bold)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Theme.brandBlue)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-                .padding(.top, 4)
+            ViewThatFits(in: .vertical) {
+                content.padding(24)
+                ScrollView { content.padding(24) }
             }
-            .padding(24)
             .background(Color(uiColor: .systemGray6))
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .padding(.horizontal, 24)
+            .padding(.vertical, 72)
         }
-    }
-
-    private var progress: CGFloat {
-        guard result.visitsRequired > 0 else { return 0 }
-        return min(CGFloat(result.visitCount) / CGFloat(result.visitsRequired), 1)
+        // Over the camera it's always dark, whatever the phone is set to.
+        .environment(\.colorScheme, .dark)
     }
 }
 
-private struct AwardSuccessCard: View {
+private struct ScanButtonStyle: ButtonStyle {
+    var isMain = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        configuration.label
+            .font(.appCaption.weight(isMain ? .bold : .medium))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 8)
+            .background(isMain ? Theme.brandBlue : Color(uiColor: .systemGray3))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+private struct ScanResultCard: View {
     let result: ScanResult
+    let isWorking: Bool
+    let onAward: () -> Void
+    let onUse: (LoyaltyRewardBalance) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ScanCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(result.displayName).font(.appBody.weight(.bold))
+                Text(result.programmeName).font(.appCaption).foregroundStyle(.secondary)
+
+                if result.stampsOn { stamps } else if let message = result.stampsMessage { Text(message).font(.appCaption) }
+
+                ForEach(result.ready) { reward in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(reward.available > 1 ? "\(reward.rewardName) × \(reward.available)" : reward.rewardName).font(.appCaption.weight(.bold))
+                        Button(cardText("use", "Use reward")) { onUse(reward) }
+                            .buttonStyle(ScanButtonStyle())
+                            .accessibilityLabel(cardText("useA11y", "Use reward: {{reward}}", ["reward": reward.rewardName]))
+                    }
+                }
+                if !result.stampsOn, result.ready.isEmpty {
+                    Text(cardText("noRewards", "No rewards to use right now.")).font(.appCaption).foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 12) {
+                    Button(t("mobile.common.cancel")) { onDismiss() }.buttonStyle(ScanButtonStyle())
+                    if result.stampsOn {
+                        Button(t("tapMobile.customerDetail.addStamp")) { onAward() }.buttonStyle(ScanButtonStyle(isMain: true))
+                    }
+                }
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(isWorking)
+            .overlay { if isWorking { ProgressView().controlSize(.large) } }
+        }
+    }
+
+    @ViewBuilder
+    private var stamps: some View {
+        if let length = result.tripLength, length > 0 {
+            let count = result.tripStamps ?? 0
+            VStack(alignment: .leading, spacing: 6) {
+                Text(onCardText(count, of: length)).font(.appCaption).monospacedDigit()
+                ProgressView(value: min(Double(count) / Double(length), 1)).tint(Theme.brandBlue).accessibilityHidden(true)
+                if let next = result.next {
+                    Text("\(next.rewardName) · \(stampsText(next.visitsRequired))").font(.appSmall).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+private struct ScanDoneCard: View {
+    let done: ScanDone
+    let onBack: (() -> Void)?
     let onScanAnother: () -> Void
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea()
-
+        ScanCard {
             VStack(spacing: 12) {
-                Image(systemName: "party.popper")
-                    .font(.system(size: 36))
-                    .foregroundStyle(.yellow)
-                Text("Stamp Awarded!")
-                    .font(.appHeadline)
-                    .foregroundStyle(.white)
-                Text("\(result.displayName) now has \(result.visitCount) stamps")
-                    .font(.appCaption)
-                    .foregroundStyle(.secondary)
-
-                let remaining = max(result.visitsRequired - result.visitCount, 0)
-                if remaining <= 0 {
-                    Text("Reward unlocked: \(result.rewardDisplay)")
-                        .font(.appCaption)
-                        .fontWeight(.bold)
-                        .foregroundStyle(.green)
-                        .padding(8)
-                        .background(.green.opacity(0.1))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                Image(systemName: done.usedReward == nil ? "star.fill" : "gift.fill")
+                    .font(.system(size: 36)).foregroundStyle(.yellow).accessibilityHidden(true)
+                Text(done.usedReward == nil ? t("tapMobile.customerDetail.stampedTitle") : cardText("usedTitle", "Reward used")).font(.appHeadline)
+                Text(detail).font(.appCaption).multilineTextAlignment(.center)
+                if done.earnedOne {
+                    Text(cardText("earnedOne", "They have a reward ready to use.")).font(.appCaption.weight(.bold)).foregroundStyle(.green)
+                        .multilineTextAlignment(.center)
                 }
-
-                Button("Scan Another") { onScanAnother() }
-                    .font(.appBody)
-                    .fontWeight(.bold)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 32)
-                    .padding(.vertical, 12)
-                    .background(Color(uiColor: .systemGray5))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .padding(.top, 8)
+                if let onBack { Button(cardText("backToCard", "Back to their card")) { onBack() }.buttonStyle(ScanButtonStyle()) }
+                Button(cardText("scanAnother", "Scan another")) { onScanAnother() }.buttonStyle(ScanButtonStyle(isMain: true))
             }
-            .padding(24)
-            .background(Color(uiColor: .systemGray6))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
-            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity)
         }
+    }
+
+    private var detail: String {
+        if let reward = done.usedReward { return cardText("usedFor", "{{reward}} for {{name}}", ["reward": reward, "name": done.name]) }
+        return stampedText(name: done.name, tripStamps: done.now?.tripStamps, tripLength: done.now?.tripLength)
     }
 }
 

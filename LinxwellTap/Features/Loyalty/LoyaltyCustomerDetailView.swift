@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One customer: how far they are to each reward, their history, and adding a stamp or using a reward.
+/// One customer: where they are on the card, each reward, their history, and adding a stamp or using a reward.
 struct LoyaltyCustomerDetailView: View {
     let customer: LoyaltyCustomerSummary
 
@@ -8,6 +8,8 @@ struct LoyaltyCustomerDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var detail: LoyaltyCustomerDetail?
+    /// While stamps are off there are none to show or add; rewards they've earned can still be used.
+    @State private var stampsOn = true
     @State private var loadError: String?
     @State private var isWorking = false
     @State private var isDeleting = false
@@ -73,7 +75,7 @@ struct LoyaltyCustomerDetailView: View {
             header
             if let detail {
                 if let membership = detail.membership {
-                    progress(membership, detail.rewards ?? [])
+                    progress(membership, detail)
                 } else {
                     Section { Text(cardText("notMember", "They don't have this location's loyalty card.")).foregroundStyle(.secondary) }
                 }
@@ -87,7 +89,7 @@ struct LoyaltyCustomerDetailView: View {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
             Section {
-                if detail?.membership != nil {
+                if detail?.membership != nil, stampsOn {
                     Button { Task { await stamp(anyway: false) } } label: {
                         Label(isWorking ? t("tapMobile.customerDetail.stamping") : t("tapMobile.customerDetail.addStamp"), systemImage: "star")
                     }
@@ -121,39 +123,62 @@ struct LoyaltyCustomerDetailView: View {
         }
     }
 
-    private func progress(_ membership: LoyaltyCustomerDetail.Membership, _ rewards: [LoyaltyRewardBalance]) -> some View {
-        Section {
-            ForEach(rewards) { reward in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(reward.rewardName).font(.headline)
-                        Spacer(minLength: 8)
-                        if reward.available > 0 {
-                            StatusPill(label: reward.available == 1 ? cardText("ready", "Ready") : cardText("readyMany", "{{count}} ready", ["count": reward.available]),
-                                       variant: .success)
-                        }
-                    }
-                    Text(cardText("progress", "{{count}} of {{stamps}}", ["count": reward.progress, "stamps": stampsText(reward.visitsRequired)]))
-                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                    ProgressView(value: min(Double(reward.progress) / Double(max(reward.visitsRequired, 1)), 1))
-                        .tint(Theme.loyaltyAccent).accessibilityHidden(true)
-                    if reward.available > 0 {
-                        Button(cardText("use", "Use reward")) { use = Use(reward: reward) }
-                            .buttonStyle(.bordered).disabled(isWorking)
-                            .accessibilityLabel(cardText("useA11y", "Use reward: {{reward}}", ["reward": reward.rewardName]))
+    private func progress(_ membership: LoyaltyCustomerDetail.Membership, _ detail: LoyaltyCustomerDetail) -> some View {
+        // Without stamps, only what they can use.
+        let rewards = (detail.rewards ?? []).filter { stampsOn || $0.available > 0 }
+        return Section {
+            if stampsOn, let length = detail.tripLength, length > 0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(onCardText(detail.tripStamps ?? 0, of: length)).font(.title3.bold()).monospacedDigit()
+                    if let left = detail.stampsToGo {
+                        Text(cardText("toGo", "{{stamps}} to go to the next reward", ["stamps": stampsText(left)])).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
             }
-            LabeledContent(t("tapMobile.customerDetail.statTotalEarned"), value: stampsText(membership.visitCount))
-            LabeledContent(t("tapMobile.customerDetail.statRedeemed"), value: "\(rewards.reduce(0) { $0 + $1.redeemed })")
+            ForEach(rewards) { row($0) }
+            if stampsOn {
+                LabeledContent(t("tapMobile.customerDetail.statTotalEarned"), value: stampsText(membership.visitCount))
+            }
+            LabeledContent(t("tapMobile.customerDetail.statRedeemed"), value: "\((detail.rewards ?? []).reduce(0) { $0 + $1.redeemed })")
             if let joined = customer.createdAt, !joined.isEmpty {
                 LabeledContent(t("tapMobile.customerDetail.joined"), value: Formatting.mediumDate(joined))
             }
-            if let last = detail?.history.first(where: { $0.type == "stamp_given" })?.date ?? customer.lastStampAt {
+            if let last = detail.history.first(where: { $0.type == "stamp_given" })?.date ?? customer.lastStampAt {
                 LabeledContent(t("tapMobile.customerDetail.lastVisit"), value: Formatting.mediumDate(last))
             }
+        } footer: {
+            if !stampsOn { Text(cardText("stampsOffKeeps", "Stamps are switched off for this card. Rewards can still be used.")) }
         }
+    }
+
+    private func row(_ reward: LoyaltyRewardBalance) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(reward.rewardName).font(.headline)
+                Spacer(minLength: 8)
+                if reward.available > 0 { StatusPill(label: reward.readyText, variant: .success) }
+            }
+            if reward.onCard == false {
+                Text(cardText("notOnCard", "Not on your card any more, but they've earned it.")).font(.subheadline).foregroundStyle(.secondary)
+            } else if stampsOn {
+                if reward.earnedThisTrip == true {
+                    if reward.available == 0 {
+                        Text(cardText("nextCard", "Again on the next card")).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(onCardText(reward.progress, of: reward.visitsRequired)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    ProgressView(value: min(Double(reward.progress) / Double(max(reward.visitsRequired, 1)), 1))
+                        .tint(Theme.loyaltyAccent).accessibilityHidden(true)
+                }
+            }
+            if reward.available > 0 {
+                Button(cardText("use", "Use reward")) { use = Use(reward: reward) }
+                    .buttonStyle(.bordered).disabled(isWorking)
+                    .accessibilityLabel(cardText("useA11y", "Use reward: {{reward}}", ["reward": reward.rewardName]))
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     private func history(_ entries: [LoyaltyHistoryEntry]) -> some View {
@@ -169,7 +194,10 @@ struct LoyaltyCustomerDetailView: View {
 
     private func load() async {
         do {
+            // Without the programme the server still refuses a stamp while they're off.
+            async let programmeTask = try? api.loyaltyProgramme()
             detail = try await api.loyaltyCustomer(customer.customerId)
+            if let programme = await programmeTask { stampsOn = programme.stampsOn }
             loadError = nil
         } catch is CancellationError {
         } catch {
@@ -185,9 +213,9 @@ struct LoyaltyCustomerDetailView: View {
         let before = detail?.membership?.visitCount
         do {
             switch try await api.stampCustomer(customer.customerId, anyway: anyway) {
-            case .added(let count):
+            case .added:
                 await load()
-                stamped(count)
+                stamped()
             case .tooSoon(let last, let frequency):
                 tooSoon = TooSoon(last: last, frequency: frequency)
             case .refused(let code):
@@ -200,7 +228,7 @@ struct LoyaltyCustomerDetailView: View {
             // Never sent again by itself: look at their stamps instead.
             if let now = try? await api.loyaltyCustomer(customer.customerId) {
                 detail = now
-                if let before, let count = now.membership?.visitCount, count > before { return stamped(count) }
+                if let before, let count = now.membership?.visitCount, count > before { return stamped() }
                 errorMessage = cardText("stampNotAdded", "The stamp wasn't added. Please try again.")
             } else {
                 errorMessage = cardText("stampUnknown", "We couldn't tell whether the stamp was added. Pull down to refresh and check their stamps before you add another.")
@@ -208,10 +236,10 @@ struct LoyaltyCustomerDetailView: View {
         }
     }
 
-    private func stamped(_ count: Int) {
+    private func stamped() {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         notice = Notice(title: t("tapMobile.customerDetail.stampedTitle"),
-                        body: cardText("stampedBody", "{{name}} has collected {{stamps}}.", ["name": displayName, "stamps": stampsText(count)]))
+                        body: stampedText(name: displayName, tripStamps: detail?.tripStamps, tripLength: detail?.tripLength))
     }
 
     private func soonText(_ soon: TooSoon) -> String {
@@ -224,7 +252,7 @@ struct LoyaltyCustomerDetailView: View {
     private static func refusal(_ code: String) -> String {
         switch code {
         case "already_today": cardText("alreadyToday", "They already have a stamp today.")
-        case "programme_inactive": cardText("stampsOff", "Stamps are turned off. Turn them on in your loyalty card first.")
+        case "stamps_off", "programme_inactive": cardText("stampsOffKeeps", "Stamps are switched off for this card. Rewards can still be used.")
         case "membership_inactive": cardText("cardInactive", "This customer's card isn't active.")
         case "duplicate": cardText("duplicate", "This stamp was already added.")
         default: t("tapMobile.customerDetail.stampFailed")
@@ -245,7 +273,7 @@ struct LoyaltyCustomerDetailView: View {
             case .noneReady:
                 errorMessage = cardText("noneReady", "This reward isn't ready any more. It may have been used on another phone.")
             case .removed:
-                errorMessage = cardText("rewardGone", "This reward isn't on your card any more.")
+                errorMessage = cardText("rewardGone", "They don't have this reward any more.")
             }
         } catch let error as APIError where (400..<500).contains(error.statusCode ?? 0) {
             errorMessage = cardText("useFailed", "The reward wasn't used. Please try again.")

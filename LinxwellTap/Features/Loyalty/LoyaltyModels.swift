@@ -35,7 +35,12 @@ struct LoyaltyProgramme: Codable, Hashable {
     var id: String
     var name: String
     var description: String?
+    /// False: nobody can join, and no stamps. Older versions of the app turned a card off this way.
     var isActive: Bool
+    /// Stamps can be collected now.
+    var stampsEnabled: Bool?
+    /// Until stamps can be switched off or on again.
+    var secondsLeft: Int?
     var autoEarnEnabled: Bool?
     var cooldown: String?
     var showNearby: Bool?
@@ -43,6 +48,24 @@ struct LoyaltyProgramme: Codable, Hashable {
     var termsLocked: Bool?
     var reward: LoyaltyReward?
     var rewardTiers: [LoyaltyRewardTier]?
+
+    var stampsOn: Bool { stampsEnabled ?? isActive }
+    /// The main reward first.
+    var rewards: [LoyaltyRewardTier] { (rewardTiers ?? []).sorted { $0.sortOrder < $1.sortOrder } }
+}
+
+/// Whether stamps are on, and how long until they can be switched again.
+struct LoyaltyStampsSwitch: Decodable, Equatable {
+    var stampsEnabled: Bool
+    var secondsLeft: Int
+}
+
+enum LoyaltySwitchResult: Equatable {
+    case switched(LoyaltyStampsSwitch)
+    /// Nothing changed: each switch updates every customer's card, so there are 5 minutes between two.
+    case tooSoon(LoyaltyStampsSwitch)
+    /// Nothing changed: there's no reward to collect stamps for.
+    case noReward
 }
 
 struct LoyaltyInsightsStats: Decodable, Hashable {
@@ -101,7 +124,10 @@ struct LoyaltyCustomer: Decodable, Identifiable, Hashable {
     var id: String
     var customerId: String?
     var status: String?
+    /// All their stamps ever. Where they are on the card is `tripStamps` of `tripLength`.
     var visitCount: Int?
+    var tripStamps: Int?
+    var tripLength: Int?
     var joinedAt: String?
     var createdAt: String?
     var lastStampAt: String?
@@ -122,6 +148,7 @@ struct LoyaltyCustomer: Decodable, Identifiable, Hashable {
 struct LoyaltyCustomersResponse: Decodable {
     var customers: [LoyaltyCustomer]
     var total: Int?
+    var stampsEnabled: Bool?
 }
 
 /// Data passed to the detail screen (RN passes these as route params).
@@ -161,7 +188,8 @@ struct LoyaltyHistoryEntry: Decodable, Hashable {
     var date: String
 }
 
-/// What someone has of one reward on the card.
+/// What someone has of one reward. Each is earned once on each trip through the card, and kept until it's used.
+/// The server works it all out.
 struct LoyaltyRewardBalance: Decodable, Hashable, Identifiable {
     var rewardDefinitionId: String
     var rewardName: String
@@ -170,8 +198,11 @@ struct LoyaltyRewardBalance: Decodable, Hashable, Identifiable {
     var redeemed: Int
     /// Earned and not used yet.
     var available: Int
-    /// Stamps towards the next one.
+    /// Stamps on this card towards it. Full once it's earned on this card, also after it's used.
     var progress: Int
+    var earnedThisTrip: Bool?
+    /// False: not on the card any more, but still theirs to use.
+    var onCard: Bool?
     var id: String { rewardDefinitionId }
 }
 
@@ -181,6 +212,11 @@ struct LoyaltyCustomerDetail: Decodable {
     /// Nil: they don't have this location's card.
     var membership: Membership?
     var rewards: [LoyaltyRewardBalance]?
+    /// Where they are on the card.
+    var tripStamps: Int?
+    var tripLength: Int?
+    /// To the nearest reward.
+    var stampsToGo: Int?
 }
 
 enum LoyaltyStampResult: Equatable {
@@ -390,13 +426,14 @@ extension APIClient {
     private struct AutomationResponse: Decodable { let automation: LoyaltyAutomation }
     private struct ActivityResponse: Decodable { let activity: [LoyaltyActivity] }
     private struct ActiveBody: Encodable { let isActive: Bool }
+    private struct SwitchBody: Encodable { let stampsEnabled: Bool }
+    private struct SwitchRefusal: Decodable { let error: String }
     private struct StampBody: Encodable { let force: Bool }
     private struct StampResponse: Decodable { let visitCount: Int }
     private struct StampRefusal: Decodable { let error: String; let lastStampAt: String?; let cooldown: String? }
     private struct RedeemBody: Encodable { let rewardDefinitionId: String; let requestId: String }
     private struct RedeemResponse: Decodable { let status: String }
-    private struct RemoveRewardBody: Encodable { let id: String; let confirm: Bool }
-    private struct RemoveRewardRefusal: Decodable { let error: String; let members: Int? }
+    private struct RemoveRewardBody: Encodable { let id: String }
     private struct UploadResponse: Decodable { let url: String }
 
     private func inCurrentLocation<Body: Encodable>(_ body: Body) async throws -> LocationScoped<Body> {
@@ -413,22 +450,33 @@ extension APIClient {
         try await send("/api/loyalty/programme", method: .put, body: try await inCurrentLocation(body))
     }
 
-    /// Turns stamps on or off, and nothing else.
-    func setStamps(on: Bool) async throws {
-        try await send("/api/loyalty/programme", method: .put, body: try await inCurrentLocation(ActiveBody(isActive: on)))
+    /// Turns stamps on or off, and nothing else: joining stays open. Asking for what it already is changes
+    /// nothing, so it can be sent again after a lost answer.
+    func setStamps(on: Bool) async throws -> LoyaltySwitchResult {
+        do {
+            return .switched(try await put("/api/loyalty/programme/stamps", body: try await inCurrentLocation(SwitchBody(stampsEnabled: on))))
+        } catch let error as APIError where error.statusCode == 409 {
+            switch error.details(SwitchRefusal.self)?.error {
+            case "no_reward": return .noReward
+            case "too_soon":
+                guard let now = error.details(LoyaltyStampsSwitch.self) else { throw error }
+                return .tooSoon(now)
+            default: throw error
+            }
+        }
     }
 
-    /// Removes an extra reward. Returns how many customers have earned it and not used it when it wasn't
-    /// removed because of them: ask, then `confirm`.
-    func removeReward(_ id: String, confirm: Bool) async throws -> Int? {
+    /// Lets customers join again with a pass that has no stamp card. Turning stamps on does it for the others.
+    func openLoyaltyPass() async throws {
+        try await send("/api/loyalty/programme", method: .put, body: try await inCurrentLocation(ActiveBody(isActive: true)))
+    }
+
+    /// Removes an extra reward. Anyone who has already earned it can still use it.
+    func removeReward(_ id: String) async throws {
         do {
-            try await send("/api/loyalty/programme/tiers", method: .delete, body: try await inCurrentLocation(RemoveRewardBody(id: id, confirm: confirm)))
-            return nil
-        } catch let error as APIError where error.statusCode == 409 {
-            guard let refusal = error.details(RemoveRewardRefusal.self), refusal.error == "rewards_waiting" else { throw error }
-            return refusal.members ?? 1
+            try await send("/api/loyalty/programme/tiers", method: .delete, body: try await inCurrentLocation(RemoveRewardBody(id: id)))
         } catch let error as APIError where error.statusCode == 404 {
-            return nil // already gone
+            // already gone
         }
     }
 

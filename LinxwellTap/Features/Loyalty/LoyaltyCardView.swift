@@ -3,10 +3,13 @@ import PhotosUI
 import MapKit
 import CoreImage.CIFilterBuiltins
 
-/// The whole loyalty card on one page with one Save, in the same order as the website and Linxwell: rewards,
-/// stamp frequency, lock screen, appearance, name, status. Removing a saved reward and turning stamps off or
-/// on happen at once and leave the rest alone.
+/// The whole pass on one page with one Save, in the same order as the website and Linxwell: rewards, stamp
+/// frequency, lock screen, appearance, name. Removing a saved reward happens at once and leaves the rest alone.
+/// Stamps are turned off and on on the Loyalty page.
 struct LoyaltyCardView: View {
+    /// False: a rewards pass that has no stamp card stays without one.
+    var stampCard = true
+
     @Environment(APIClient.self) private var api
     @Environment(LocationStore.self) private var locations
     @Environment(\.dismiss) private var dismiss
@@ -22,8 +25,6 @@ struct LoyaltyCardView: View {
 
     @State private var warning: String?
     @State private var removing: LoyaltyCardForm.Reward?
-    @State private var waiting: Waiting?
-    @State private var isTurningOff = false
     @State private var changing: CardPicture?
     @State private var choosing: CardPicture?
     @State private var picked: PhotosPickerItem?
@@ -32,17 +33,17 @@ struct LoyaltyCardView: View {
     @State private var notice: Notice?
     @State private var errorMessage: String?
 
-    private struct Waiting { let reward: LoyaltyCardForm.Reward; let customers: Int }
     private struct Notice { let text: String; let closes: Bool }
 
     private var isNew: Bool { programme == nil }
+    private var title: String { stampCard || programme?.rewards.isEmpty == false ? cardText("title", "Loyalty card") : cardText("passTitle", "Rewards pass") }
     private var isDirty: Bool { hasLoaded && form != saved }
     /// Wallet shows the business's name, not the location's.
     private var businessName: String { locations.current?.businessName?.nilIfBlank ?? locations.current?.name ?? "" }
 
     var body: some View {
         questions
-            .navigationTitle(cardText("title", "Loyalty card"))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .tracksUnsavedEdits(isDirty)
             .toolbar {
@@ -69,13 +70,7 @@ struct LoyaltyCardView: View {
                 Button(t("tapMobile.stampCard.saveButton")) { Task { await save() } }
                 Button(t("mobile.common.cancel"), role: .cancel) {}
             } message: { Text(warning ?? "") }
-            .alert(cardText("offTitle", "Turn stamps off?"), isPresented: $isTurningOff) {
-                Button(cardText("off", "Turn stamps off"), role: .destructive) { Task { await turnStamps(on: false) } }
-                Button(t("mobile.common.cancel"), role: .cancel) {}
-            } message: {
-                Text(cardText("offBody", "Customers can't collect stamps or join until you turn them on again. They keep their card, their stamps and any rewards they've already earned."))
-            }
-            .alert(cardText("title", "Loyalty card"), isPresented: shown($notice)) {
+            .alert(title, isPresented: shown($notice)) {
                 Button(t("mobile.common.done"), role: .cancel) { if notice?.closes == true { dismiss() } }
             } message: { Text(notice?.text ?? "") }
             .errorAlert($errorMessage)
@@ -84,17 +79,9 @@ struct LoyaltyCardView: View {
     private var removals: some View {
         page
             .alert(cardText("removeTitle", "Remove this reward?"), isPresented: shown($removing), presenting: removing) { reward in
-                Button(t("tapMobile.stampCard.tierRemoveButton"), role: .destructive) { Task { await remove(reward, confirm: false) } }
+                Button(t("tapMobile.stampCard.tierRemoveButton"), role: .destructive) { Task { await remove(reward) } }
                 Button(t("mobile.common.cancel"), role: .cancel) {}
-            } message: { _ in Text(cardText("removeBody", "It comes off the card straight away.")) }
-            .alert(cardText("waitingTitle", "Rewards already earned"), isPresented: shown($waiting), presenting: waiting) { waiting in
-                Button(cardText("removeAnyway", "Remove anyway"), role: .destructive) { Task { await remove(waiting.reward, confirm: true) } }
-                Button(cardText("keep", "Keep it"), role: .cancel) {}
-            } message: { waiting in
-                Text(waiting.customers == 1
-                     ? cardText("waitingOne", "1 customer has earned this reward and not used it. They lose it if you remove it.")
-                     : cardText("waitingMany", "{{count}} customers have earned this reward and not used it. They lose it if you remove it.", ["count": waiting.customers]))
-            }
+            } message: { _ in Text(cardText("removeKeeps", "It comes off the card straight away. Customers keep their stamps, and anyone who has already earned it can still use it.")) }
             .confirmationDialog(changing?.title ?? "", isPresented: shown($changing), titleVisibility: .visible, presenting: changing) { picture in
                 Button(cardText("chooseAnother", "Choose another photo")) { choose(picture) }
                 Button(t("tapMobile.stampCard.tierRemoveButton"), role: .destructive) { form.look[keyPath: picture.url] = nil }
@@ -110,12 +97,13 @@ struct LoyaltyCardView: View {
 
     private var page: some View {
         Form {
-            rewards
-            frequency
+            if !form.rewards.isEmpty {
+                rewards
+                frequency
+            }
             LoyaltyLockScreenSection(form: $form, businessName: businessName)
             appearance
             name
-            if let programme { status(isOn: programme.isActive) }
         }
         .disabled(isBusy)
         .scrollDismissesKeyboard(.interactively)
@@ -143,9 +131,8 @@ struct LoyaltyCardView: View {
                 Button { form.addReward() } label: { Label(cardText("addReward", "Add a reward tier"), systemImage: "plus.circle.fill") }
             }
         } footer: {
-            let stamps = form.rewards[0].stamps
-            Text(cardText("tiersNote", "Up to {{max}} rewards. The same stamps count towards each one, and each comes round again: a reward at {{stamps}} stamps is ready at {{stamps}}, {{twice}} and so on.",
-                          ["max": LoyaltyCardForm.maxRewards, "stamps": stamps, "twice": stamps * 2]))
+            Text(cardText("tiersOnce", "Up to {{max}} rewards on one card. Each is earned once per card. The stamp after the last reward starts a new card.",
+                          ["max": LoyaltyCardForm.maxRewards]))
         }
     }
 
@@ -206,22 +193,6 @@ struct LoyaltyCardView: View {
         }
     }
 
-    private func status(isOn: Bool) -> some View {
-        Section {
-            LabeledContent(cardText("status", "Status"), value: isOn ? cardText("isOn", "Stamp card on") : cardText("isOff", "Stamp card off"))
-            if isOn {
-                Button(role: .destructive) { isTurningOff = true } label: { Label(cardText("off", "Turn stamps off"), systemImage: "circle.slash").foregroundStyle(.red) }
-            } else {
-                Button { Task { await turnStamps(on: true) } } label: { Label(cardText("on", "Turn stamps on"), systemImage: "checkmark.circle") }
-            }
-        } header: {
-            Text(cardText("status", "Status"))
-        } footer: {
-            Text(isOn ? cardText("onNote", "Customers keep their card and their stamps, and carry on where they were if you turn stamps on again.")
-                      : cardText("offNote", "Customers can't join or collect stamps. The ones they have are kept for when you turn this on."))
-        }
-    }
-
     // MARK: Loading and saving
 
     private func load() async {
@@ -238,7 +209,7 @@ struct LoyaltyCardView: View {
 
     private func start(from loaded: LoyaltyProgramme?) {
         programme = loaded
-        saved = LoyaltyCardForm(loaded, businessName: businessName)
+        saved = LoyaltyCardForm(loaded, businessName: businessName, stampCard: stampCard)
         form = saved
         isUnsure = false
     }
@@ -280,7 +251,7 @@ struct LoyaltyCardView: View {
     /// what the server has is what the next save is compared with.
     private func wentThrough() async throws -> Bool {
         let now = try await api.loyaltyProgramme()
-        let stored = LoyaltyCardForm(now, businessName: businessName)
+        let stored = LoyaltyCardForm(now, businessName: businessName, stampCard: stampCard)
         if now != nil, stored.isSameCard(as: form) { start(from: now); return true }
         // Rewards from a save that got part of the way have ids now.
         for index in form.rewards.indices where !form.rewards[index].isSaved {
@@ -295,30 +266,17 @@ struct LoyaltyCardView: View {
     }
 
     private func finish(wasNew: Bool) {
-        notice = Notice(text: wasNew ? cardText("created", "Your loyalty card is ready. Customers can join and collect stamps.")
+        notice = Notice(text: wasNew ? (form.rewards.isEmpty ? cardText("passCreated", "Your rewards pass is ready. Customers can join.")
+                                                             : cardText("created", "Your loyalty card is ready. Customers can join and collect stamps."))
                                      : cardText("saved", "Saved. Customers' cards update by themselves."), closes: wasNew)
     }
 
-    private func turnStamps(on: Bool) async {
+    private func remove(_ reward: LoyaltyCardForm.Reward) async {
         isBusy = true
         defer { isBusy = false }
         do {
-            try await api.setStamps(on: on)
-            programme?.isActive = on
-        } catch {
-            errorMessage = t("tapMobile.stampCard.errorSaveBody")
-        }
-    }
-
-    private func remove(_ reward: LoyaltyCardForm.Reward, confirm: Bool) async {
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            if let customers = try await api.removeReward(reward.id, confirm: confirm) {
-                waiting = Waiting(reward: reward, customers: customers)
-            } else {
-                drop(reward)
-            }
+            try await api.removeReward(reward.id)
+            drop(reward)
         } catch {
             errorMessage = cardText("removeFailed", "The reward wasn't removed. Please try again.")
         }
@@ -562,7 +520,10 @@ struct LoyaltyWalletCard: View {
     let form: LoyaltyCardForm
     let businessName: String
     var uploading: CardPicture?
-    let edit: (CardPicture) -> Void
+    /// False while stamps are off: the pass shows none.
+    var showsStamps = true
+    /// Nil: a picture of the pass, with nothing to press.
+    let edit: ((CardPicture) -> Void)?
 
     /// Wallet has room for two rows; the rest are on the card's back.
     static let rows = 2
@@ -572,12 +533,14 @@ struct LoyaltyWalletCard: View {
     private var text: Color { Color(hexString: form.look.textColor) ?? .black }
     private var name: String { businessName.nilIfBlank ?? form.name }
     /// The nearest first.
-    private var rewards: [LoyaltyCardForm.Reward] { form.rewards.sorted { $0.stamps < $1.stamps } }
+    private var rewards: [LoyaltyCardForm.Reward] { showsStamps ? form.rewards.sorted { $0.stamps < $1.stamps } : [] }
+    /// The top reward finishes the card.
+    private var length: Int { rewards.last?.stamps ?? 0 }
 
     var body: some View {
         VStack(spacing: 0) {
             top
-            Button { edit(.cover) } label: { strip.contentShape(Rectangle()) }
+            Button { edit?(.cover) } label: { strip.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(form.look.coverUrl == nil ? cardText("addPicture", "Add a picture") : cardText("changePicture", "Change the picture"))
             VStack(alignment: .leading, spacing: 12) {
@@ -601,23 +564,26 @@ struct LoyaltyWalletCard: View {
         .frame(maxWidth: 380)
         .frame(maxWidth: .infinity)
         .disabled(uploading != nil)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(cardText("cardA11y", "Your loyalty card: {{name}}", ["name": name]) + ", "
-                            + rewards.map { "\($0.title), \(stampsText($0.stamps))" }.joined(separator: ", "))
+        .allowsHitTesting(edit != nil)
+        .accessibilityElement(children: edit == nil ? .ignore : .contain)
+        .accessibilityLabel(([cardText("cardA11y", "Your loyalty card: {{name}}", ["name": name])]
+                             + rewards.map { "\($0.title), \(stampsText($0.stamps))" }).joined(separator: ", "))
     }
 
     private var top: some View {
         HStack(spacing: 10) {
-            Button { edit(.logo) } label: { logo.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+            Button { edit?(.logo) } label: { logo.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(form.look.logoUrl == nil ? cardText("addLogo", "Add your logo") : cardText("changeLogo", "Change the logo"))
             Text(name).font(.system(size: 17, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(cardText("stampsHeading", "STAMPS")).font(.system(size: 11, weight: .medium)).opacity(0.8)
-                Text("0/\(rewards[0].stamps)").font(.system(size: 22, weight: .light)).monospacedDigit()
+            if length > 0 {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(cardText("stampsHeading", "STAMPS")).font(.system(size: 11, weight: .medium)).opacity(0.8)
+                    Text("0/\(length)").font(.system(size: 22, weight: .light)).monospacedDigit()
+                }
+                .fixedSize()
             }
-            .fixedSize()
         }
         .padding(.leading, 12).padding(.trailing, 16).padding(.vertical, 8)
     }
@@ -631,7 +597,7 @@ struct LoyaltyWalletCard: View {
             RemoteImage(url: url, contentMode: .fit).frame(height: 44)
         } else {
             RoundedRectangle(cornerRadius: 9).fill(text.opacity(0.12)).frame(width: 44, height: 44)
-                .overlay { Image(systemName: "camera.fill").font(.system(size: 14)).opacity(0.7) }
+                .overlay { if edit != nil { Image(systemName: "camera.fill").font(.system(size: 14)).opacity(0.7) } }
         }
     }
 
@@ -644,7 +610,7 @@ struct LoyaltyWalletCard: View {
                     ProgressView().controlSize(.large)
                 } else if let url = form.look.coverUrl {
                     RemoteImage(url: url)
-                } else {
+                } else if edit != nil {
                     VStack(spacing: 6) {
                         Image(systemName: "photo.fill").font(.system(size: 24))
                         Text(cardText("tapToAdd", "Tap to add a picture")).font(.system(size: 14))
@@ -654,7 +620,7 @@ struct LoyaltyWalletCard: View {
             }
             .clipped()
             .overlay(alignment: .bottomTrailing) {
-                if form.look.coverUrl != nil {
+                if edit != nil, form.look.coverUrl != nil {
                     Image(systemName: "camera.fill").font(.system(size: 13)).foregroundStyle(.black).frame(width: 30, height: 30)
                         .background(.white, in: Circle()).padding(8)
                 }

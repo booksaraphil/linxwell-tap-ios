@@ -3,8 +3,10 @@ import Charts
 
 // MARK: - Dashboard (loyalty/index.tsx)
 
+/// One pass, one layout: scanning, the numbers, the pass itself, stamps (a section that is on or off), the lists.
 struct LoyaltyDashboardView: View {
     @Environment(APIClient.self) private var api
+    @Environment(LocationStore.self) private var locations
     @Environment(SessionStore.self) private var session
     @Environment(AppRouter.self) private var router
 
@@ -22,8 +24,8 @@ struct LoyaltyDashboardView: View {
 
     var body: some View {
         Group {
-            if let programme, programme.isActive {
-                publishedDashboard(programme)
+            if let programme {
+                dashboard(programme)
             } else {
                 setupView
             }
@@ -48,7 +50,7 @@ struct LoyaltyDashboardView: View {
         .refreshable { await load() }
         .task(id: session.tenantId) { await load() }
         .onChange(of: router.loyaltyPath) { old, new in
-            // Returning to the dashboard (e.g. after saving the stamp card) → refresh.
+            // Returning to the dashboard (e.g. after saving the card) → refresh.
             if new.isEmpty && !old.isEmpty { Task { await load() } }
         }
         .alert(t("tapMobile.loyalty.publishedAlertTitle"), isPresented: $showPublished) {
@@ -57,79 +59,57 @@ struct LoyaltyDashboardView: View {
         .errorAlert($errorMessage)
     }
 
-    // Unpublished / not set up
+    // Not set up
     private var setupView: some View {
-        let hasProgramme = programme != nil
-        return List {
+        List {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(t("tapMobile.loyalty.sectionLabel")).font(.caption.bold()).foregroundStyle(Theme.brandBlue)
-                    Text(hasProgramme ? t("tapMobile.loyalty.unpublishedTitle") : t("tapMobile.loyalty.setupTitle")).font(.title3.bold())
-                    Text(hasProgramme ? t("tapMobile.loyalty.unpublishedBody") : cardText("setupBody", "A stamp card keeps your customers coming back."))
+                    Text(t("tapMobile.loyalty.setupTitle")).font(.title3.bold())
+                    Text(cardText("chooseBody", "Both keep your customers coming back. You can add a stamp card later, and turn stamps off and on when you like."))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
             }
-
-            if hasProgramme {
-                Section {
-                    Button {
-                        Task { await publish() }
-                    } label: {
-                        if isPublishing { ProgressView().tint(.white) }
-                        else { Label(t("tapMobile.loyalty.publishButton"), systemImage: "paperplane") }
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(isPublishing)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    .accessibilityLabel(t("tapMobile.loyalty.publishAccessibility"))
-
-                    NavigationLink(value: LoyaltyRoute.stampCard) {
-                        Label(t("tapMobile.loyalty.editSettingsButton"), systemImage: "gearshape")
-                    }
-                }
-            } else {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        IconTile(systemImage: "creditcard", size: 36)
-                        Text(t("tapMobile.loyalty.stampCardTitle")).font(.headline)
-                        Text(cardText("setupDetail", "Customers keep the card in Apple Wallet or Google Wallet and collect a stamp each visit."))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Button(t("tapMobile.loyalty.stampCardButton")) { router.loyaltyPath.append(.stampCard) }
-                            .buttonStyle(.borderedProminent).padding(.top, 4)
-                    }
-                    .padding(.vertical, 6)
-                }
-            }
+            choice(cardText("passTitle", "Rewards pass"), "gift",
+                   cardText("passDetail", "Customers keep your pass in Apple Wallet or Google Wallet. Send them rewards by email, with no stamps."),
+                   cardText("passButton", "Set up a rewards pass"), .rewardsPass)
+            choice(t("tapMobile.loyalty.stampCardTitle"), "creditcard",
+                   cardText("setupDetail2", "The same pass, plus stamps: customers collect one each visit and earn the rewards you choose."),
+                   t("tapMobile.loyalty.stampCardButton"), .stampCard)
         }
     }
 
-    // Published
-    private func publishedDashboard(_ programme: LoyaltyProgramme) -> some View {
-        List {
-            if let reward = programme.reward, let name = reward.rewardName {
-                Section {
-                    Text(cardText("rewardAfter", "{{reward}} after {{stamps}}", ["reward": name, "stamps": stampsText(reward.visitsRequired ?? 10)]))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
-                }
+    private func choice(_ title: String, _ icon: String, _ detail: String, _ button: String, _ route: LoyaltyRoute) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                IconTile(systemImage: icon, size: 36)
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                Button(button) { router.loyaltyPath.append(route) }
+                    .buttonStyle(.borderedProminent).padding(.top, 4)
             }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func dashboard(_ programme: LoyaltyProgramme) -> some View {
+        List {
+            // With a stamp card, turning stamps on opens it again.
+            if !programme.isActive, programme.rewards.isEmpty { paused }
 
             Section {
                 Button { router.isScannerPresented = true } label: {
-                    Label(t("tapMobile.loyalty.stampButton"), systemImage: "qrcode.viewfinder")
+                    Label(scanTitle(programme), systemImage: "qrcode.viewfinder")
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
-                .accessibilityLabel(t("tapMobile.loyalty.stampAccessibility"))
             }
 
             Section {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     statLink(t("tapMobile.loyalty.statsEnrolled"), stats?.activePassHolders, "person.2", .customers)
-                    statLink(t("tapMobile.loyalty.statsStampsThisWeek"), stats?.stampsGiven, "star", .insights)
+                    if programme.stampsOn { statLink(t("tapMobile.loyalty.statsStampsThisWeek"), stats?.stampsGiven, "star", .insights) }
                     statLink(t("tapMobile.loyalty.statsRewardsThisWeek"), stats?.rewardsRedeemed, "gift", .insights)
                     statLink(t("tapMobile.loyalty.statsNewThisWeek"), stats?.newCustomers, "person.badge.plus", .customers)
                 }
@@ -138,6 +118,23 @@ struct LoyaltyDashboardView: View {
             }
 
             Section {
+                LoyaltyWalletCard(form: LoyaltyCardForm(programme, businessName: businessName, stampCard: false), businessName: businessName,
+                                  showsStamps: programme.stampsOn, edit: nil)
+                    .padding(.vertical, 8)
+                NavigationLink(value: programme.rewards.isEmpty ? LoyaltyRoute.rewardsPass : .stampCard) {
+                    Label(cardText("changeDesign", "Change the design"), systemImage: "paintbrush")
+                }
+            } header: { Text(cardText("yourPass", "Your pass")) }
+
+            LoyaltyStampsSection(programme: programme) { now in
+                self.programme?.stampsEnabled = now.stampsEnabled
+                self.programme?.secondsLeft = now.secondsLeft
+                // Turning stamps on opens a card an older version of the app turned off.
+                if now.stampsEnabled { self.programme?.isActive = true }
+            } onUnsure: { await load() }
+
+            Section {
+                NavigationLink(value: LoyaltyRoute.campaigns) { Label(cardText("sendRewards", "Send a reward to a group"), systemImage: "paperplane") }
                 NavigationLink(value: LoyaltyRoute.insights) { Label(t("tapMobile.loyalty.navViewAnalytics"), systemImage: "chart.bar") }
                 NavigationLink(value: LoyaltyRoute.customers) { Label(t("tapMobile.loyalty.navViewCustomers"), systemImage: "person.2") }
                 NavigationLink(value: LoyaltyRoute.automations) { Label(t("tapMobile.loyalty.navAutomations"), systemImage: "sparkles") }
@@ -145,7 +142,6 @@ struct LoyaltyDashboardView: View {
                     Label(t("tapMobile.loyalty.navScannerDevices"), systemImage: "wave.3.right")
                 }
                 .foregroundStyle(.primary)
-                NavigationLink(value: LoyaltyRoute.stampCard) { Label(t("tapMobile.loyalty.navEditProgram"), systemImage: "gearshape") }
             }
 
             if let activity, !activity.isEmpty {
@@ -160,6 +156,26 @@ struct LoyaltyDashboardView: View {
             }
         }
     }
+
+    private var paused: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(t("tapMobile.loyalty.unpublishedTitle")).font(.headline)
+                Text(t("tapMobile.loyalty.unpublishedBody")).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Button { Task { await publish() } } label: {
+                if isPublishing { ProgressView() } else { Label(t("tapMobile.loyalty.publishButton"), systemImage: "paperplane") }
+            }
+            .disabled(isPublishing)
+        }
+    }
+
+    /// Scanning is also how a reward is used, so it stays while stamps are off.
+    private func scanTitle(_ programme: LoyaltyProgramme) -> String {
+        programme.stampsOn ? t("tapMobile.loyalty.stampButton") : cardText("scanCard", "Scan a pass")
+    }
+
+    private var businessName: String { locations.current?.businessName?.nilIfBlank ?? locations.current?.name ?? "" }
 
     private func statLink(_ title: String, _ value: Int?, _ icon: String, _ route: LoyaltyRoute) -> some View {
         Button { router.loyaltyPath.append(route) } label: {
@@ -196,7 +212,7 @@ struct LoyaltyDashboardView: View {
         isPublishing = true
         defer { isPublishing = false }
         do {
-            try await api.setStamps(on: true)
+            try await api.openLoyaltyPass()
             await load()
             showPublished = true
         } catch {
@@ -244,6 +260,7 @@ struct LoyaltyCustomersView: View {
     @State private var search = ""
     @State private var offersOnly = false
     @State private var customers: [LoyaltyCustomer] = []
+    @State private var stampsOn = true
     @State private var total = 0
     @State private var hasLoaded = false
     @State private var isLoading = false
@@ -259,9 +276,9 @@ struct LoyaltyCustomersView: View {
 
             ForEach(customers) { customer in
                 if let summary = LoyaltyCustomerSummary(customer) {
-                    NavigationLink(value: LoyaltyRoute.customerDetail(summary)) { CustomerRow(customer: customer) }
+                    NavigationLink(value: LoyaltyRoute.customerDetail(summary)) { CustomerRow(customer: customer, stampsOn: stampsOn) }
                 } else {
-                    CustomerRow(customer: customer)
+                    CustomerRow(customer: customer, stampsOn: stampsOn)
                 }
             }
         }
@@ -303,6 +320,7 @@ struct LoyaltyCustomersView: View {
         do {
             let response = try await api.loyaltyCustomers(search: search, offersOnly: offersOnly)
             customers = response.customers
+            stampsOn = response.stampsEnabled ?? true
             total = response.total ?? response.customers.count
             loadError = nil
             hasLoaded = true
@@ -346,6 +364,14 @@ struct CSVExport: Transferable {
 
 private struct CustomerRow: View {
     let customer: LoyaltyCustomer
+    let stampsOn: Bool
+
+    /// Where they are on the card; nothing while stamps are off.
+    private var stamps: String? {
+        guard stampsOn else { return nil }
+        guard let length = customer.tripLength, length > 0 else { return t("tapMobile.loyaltyCustomers.visitCount", ["count": customer.visitCount ?? 0]) }
+        return onCardText(customer.tripStamps ?? 0, of: length)
+    }
 
     private var statusVariant: StatusVariant {
         switch customer.status {
@@ -363,8 +389,7 @@ private struct CustomerRow: View {
                 if !customer.displayName.isEmpty {
                     Text(customer.displayEmail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Text(t("tapMobile.loyaltyCustomers.visitCount", ["count": customer.visitCount ?? 0]))
-                    .font(.caption2).foregroundStyle(.secondary)
+                if let stamps { Text(stamps).font(.caption2).foregroundStyle(.secondary).monospacedDigit() }
             }
             Spacer()
             if (customer.rewardsAvailable ?? 0) > 0 {

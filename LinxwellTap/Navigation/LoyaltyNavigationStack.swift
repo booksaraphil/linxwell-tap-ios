@@ -22,6 +22,8 @@ struct LoyaltyNavigationStack: View {
                         LoyaltyInsightsView()
                     case .stampCard:
                         LoyaltyCardView()
+                    case .rewardsPass:
+                        LoyaltyCardView(stampCard: false)
                     case .campaigns:
                         LoyaltyCampaignsView()
                     case .automations:
@@ -40,6 +42,8 @@ enum LoyaltyRoute: Hashable {
     case customerSettings
     case insights
     case stampCard
+    /// The pass without a stamp card: a new one, or the look of one that has none.
+    case rewardsPass
     case campaigns
     case automations
     case automationDetail(type: AutomationType)

@@ -8,7 +8,8 @@ extension APIClient {
     private struct MobilePairResponse: Decodable { let deviceToken: String }
     private struct ScanBody: Encodable { let deviceToken: String; let code: String }
     private struct AwardBody: Encodable { let deviceToken: String; let publicId: String }
-    private struct AwardResponse: Decodable { let visitCount: Int }
+    private struct RedeemBody: Encodable { let deviceToken: String; let publicId: String; let rewardDefinitionId: String; let requestId: String }
+    private struct RedeemRefusal: Decodable { let error: String }
 
     /// Returns the stored scanner token, pairing this phone first if needed. A token paired
     /// by another user is never used: its scans would count for that user's business.
@@ -46,12 +47,30 @@ extension APIClient {
         try await withScannerToken { try await post(APIRoutes.Scanner.scan, body: ScanBody(deviceToken: $0, code: code)) }
     }
 
-    /// Awards a stamp and returns the new visit count.
-    func awardStamp(publicId: String) async throws -> Int {
-        let response: AwardResponse = try await withScannerToken {
-            try await post(APIRoutes.Scanner.award, body: AwardBody(deviceToken: $0, publicId: publicId))
+    /// Adds a stamp. The route can't tell a repeat: after a lost answer scan the card again and look, never send
+    /// it again by itself.
+    func awardStamp(publicId: String) async throws {
+        try await withScannerToken {
+            try await send(APIRoutes.Scanner.award, method: .post, body: AwardBody(deviceToken: $0, publicId: publicId))
         }
-        return response.visitCount
+    }
+
+    /// Uses one of a scanned customer's rewards; it can't be undone. Keep `requestId` when trying again after a
+    /// lost answer: the server uses one reward for each.
+    func redeemScannedReward(_ rewardId: String, publicId: String, requestId: String) async throws -> LoyaltyRedeemResult {
+        do {
+            try await withScannerToken {
+                try await send(APIRoutes.Scanner.redeem, method: .post,
+                               body: RedeemBody(deviceToken: $0, publicId: publicId, rewardDefinitionId: rewardId, requestId: requestId))
+            }
+            return .used
+        } catch let error as APIError where error.statusCode == 422 {
+            switch error.details(RedeemRefusal.self)?.error {
+            case "none_available": return .noneReady
+            case "reward_not_found": return .removed
+            default: throw error
+            }
+        }
     }
 }
 

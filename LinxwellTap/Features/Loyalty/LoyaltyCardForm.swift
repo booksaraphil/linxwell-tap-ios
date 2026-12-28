@@ -106,7 +106,7 @@ struct LoyaltyCardForm: Equatable {
         }
     }
 
-    /// The main reward first; never empty.
+    /// The main reward first. None: a rewards pass without a stamp card.
     var rewards: [Reward]
     var frequency: Frequency
     var showNearby: Bool
@@ -115,9 +115,10 @@ struct LoyaltyCardForm: Equatable {
     /// Always with both colours.
     var look: PassAppearance
 
-    init(_ programme: LoyaltyProgramme?, businessName: String) {
-        let tiers = (programme?.rewardTiers ?? []).sorted { $0.sortOrder < $1.sortOrder }.map(Reward.init)
-        rewards = tiers.isEmpty ? [Reward(stamps: 10)] : tiers
+    /// `stampCard`: with a first, empty reward when there is none yet.
+    init(_ programme: LoyaltyProgramme?, businessName: String, stampCard: Bool = true) {
+        let tiers = (programme?.rewards ?? []).map(Reward.init)
+        rewards = tiers.isEmpty && stampCard ? [Reward(stamps: 10)] : tiers
         frequency = Frequency(cooldown: programme?.cooldown)
         showNearby = programme?.showNearby ?? false
         name = programme?.name.nilIfBlank ?? businessName.nilIfBlank ?? cardText("defaultName", "Rewards")
@@ -162,18 +163,10 @@ struct LoyaltyCardForm: Equatable {
         return nil
     }
 
-    /// What changing the stamps does to customers who are collecting: rewards aren't stored when they're
-    /// earned, they're counted again from the stamps each time.
+    /// What changing the stamps does to customers who are collecting. Nobody loses a reward they've earned.
     func stampsWarning(since saved: Self) -> String? {
-        let changes = rewards.compactMap { reward in
-            reward.isSaved ? saved.rewards.first { $0.id == reward.id }.map { (old: $0.stamps, new: reward.stamps) } : nil
-        }
-        let fewer = changes.contains { $0.new < $0.old }, more = changes.contains { $0.new > $0.old }
-        guard fewer || more else { return nil }
-        return [cardText("warnCounted", "Customers keep their stamps, but the rewards they've earned are counted again."),
-                fewer ? cardText("warnFewer", "Some may have a reward ready straight away.") : nil,
-                more ? cardText("warnMore", "Some may lose a reward they've earned and not used yet.") : nil]
-            .compactMap { $0 }.joined(separator: " ")
+        let changed = rewards.contains { reward in reward.isSaved && saved.rewards.contains { $0.id == reward.id && $0.stamps != reward.stamps } }
+        return changed ? cardText("warnStamps", "Customers keep their stamps and any reward they've already earned. The new number counts from their next stamp.") : nil
     }
 
     /// The two colours are too close for the card's small words (4.5:1).
@@ -193,16 +186,17 @@ struct LoyaltyCardForm: Equatable {
 
     // MARK: Saving
 
-    /// Only the rewards that changed since `saved` are sent. Says nothing about stamps being on or off:
-    /// saving a paused card must not turn it on.
+    /// Only the rewards that changed since `saved` are sent. Says nothing about stamps being on or off, so saving
+    /// leaves them as they are; only without a saved reward does it say whether this is a stamp card.
     func body(since saved: Self) -> LoyaltyCardBody {
-        let main = rewards[0].body
+        let main = rewards.first?.body
         return LoyaltyCardBody(
             name: name.trimmed, description: description.trimmed, cooldown: frequency.rawValue, showNearby: showNearby,
             // The whole design each time: one left out is cleared.
             passAppearance: PassAppearance(bgColor: look.bgColor, textColor: look.textColor, coverUrl: look.coverUrl, logoUrl: look.logoUrl,
                                            lockScreenMessage: look.lockScreenMessage?.nilIfBlank, latitude: look.latitude, longitude: look.longitude),
-            rewardType: main.rewardType, rewardValue: main.rewardValue, rewardName: main.rewardName, visitsRequired: main.visitsRequired,
+            stampsEnabled: saved.rewards.contains(where: \.isSaved) ? nil : !rewards.isEmpty,
+            rewardType: main?.rewardType, rewardValue: main?.rewardValue, rewardName: main?.rewardName, visitsRequired: main?.visitsRequired,
             levels: rewards.dropFirst().filter { !saved.rewards.contains($0) }.map(\.body)
         )
     }
@@ -235,10 +229,12 @@ struct LoyaltyCardBody: Encodable, Equatable {
     var cooldown: String
     var showNearby: Bool
     var passAppearance: PassAppearance
-    var rewardType: String
-    var rewardValue: Double
-    var rewardName: String
-    var visitsRequired: Int
+    /// Only sent while no reward is saved: false makes a pass without a stamp card.
+    var stampsEnabled: Bool?
+    var rewardType: String?
+    var rewardValue: Double?
+    var rewardName: String?
+    var visitsRequired: Int?
     var levels: [Reward]
 }
 
@@ -250,4 +246,21 @@ func cardText(_ key: String, _ english: String, _ params: [String: CustomStringC
 /// "1 stamp", "8 stamps".
 func stampsText(_ count: Int) -> String {
     count == 1 ? cardText("oneStamp", "1 stamp") : cardText("stamps", "{{count}} stamps", ["count": count])
+}
+
+/// "4 of 6 stamps": where someone is on the card.
+func onCardText(_ count: Int, of length: Int) -> String {
+    cardText("progress", "{{count}} of {{stamps}}", ["count": count, "stamps": stampsText(length)])
+}
+
+/// Said after a stamp. The top reward finishes the card, so they are then back at 0.
+func stampedText(name: String, tripStamps: Int?, tripLength: Int?) -> String {
+    guard let tripStamps, let tripLength, tripLength > 0 else { return cardText("stampedPlain", "{{name}} has another stamp.", ["name": name]) }
+    return tripStamps == 0
+        ? cardText("stampedFinished", "{{name}} has finished their card. Their next stamp starts a new one.", ["name": name])
+        : cardText("stampedOnCard", "{{name}} now has {{progress}}.", ["name": name, "progress": onCardText(tripStamps, of: tripLength)])
+}
+
+extension LoyaltyRewardBalance {
+    var readyText: String { available == 1 ? cardText("ready", "Ready") : cardText("readyMany", "{{count}} ready", ["count": available]) }
 }

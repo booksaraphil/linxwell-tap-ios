@@ -67,6 +67,7 @@ enum APIRoutes {
     enum Scanner {
         static let scan = "/api/scanner/scan"
         static let award = "/api/scanner/award"
+        static let redeem = "/api/scanner/redeem"
         static let pair = "/api/scanner/pair"
         static let mobilePair = "/api/scanner/mobile-pair"
     }
