@@ -92,19 +92,21 @@ final class LoyaltyRequestTests {
     }
 
     @Test func everySaveHasTheLocationInItsBody() async throws {
-        reply { $0.path.hasSuffix("/stamp") ? (200, #"{"visitCount":3}"#) : (200, #"{"automations":[]}"#) }
+        reply { $0.path.hasSuffix("/stamp") ? (200, #"{"visitCount":3}"#) : (200, Self.savedBirthday) }
         let new = LoyaltyCardForm(nil, businessName: "Card")
         try await api.saveLoyaltyCard(new.body(since: new))
         try await api.saveLoyaltySegments(LoyaltySegments())
         try await api.createCampaign(CreateCampaignBody(segment: "all", rewardText: "Tea", subjectLine: nil, timing: "now",
                                                         validDays: 30, remindBeforeExpiry: true))
-        try await api.toggleAutomation(.welcome, isEnabled: true)
+        _ = try await api.switchAutomation(.birthday, on: true)
+        try await api.sendAutomationTest(AutomationUpdate(automationType: "birthday"))
         try await api.setStamps(on: false)
         #expect(try await api.stampCustomer("c1", anyway: false) == .added(visitCount: 3))
 
         let saves = sent.filter { $0.method != "GET" }
         #expect(saves.map(\.path) == ["/api/loyalty/programme", "/api/loyalty/segments", "/api/loyalty/campaigns",
-                                      "/api/loyalty/automations", "/api/loyalty/programme", "/api/loyalty/customers/c1/stamp"])
+                                      "/api/loyalty/automations", "/api/loyalty/send-preview-email", "/api/loyalty/programme",
+                                      "/api/loyalty/customers/c1/stamp"])
         for save in saves { #expect(save.body?["locationId"] as? String == "loc-2", "\(save.path)") }
         #expect(saves[2].body?["rewardText"] as? String == "Tea") // the rest of the body survives
     }
@@ -136,17 +138,73 @@ final class LoyaltyRequestTests {
 
     // MARK: Nothing saved is lost
 
-    @Test func togglingAnAutomationKeepsItsSettings() async throws {
-        reply { _ in (200, #"{"automations":[{"id":"a","automation_type":"birthday","is_enabled":false,"timing_hours":7,"valid_days":21,"subject_line":"Hi","reward_text":"Cake"}]}"#) }
-        try await api.toggleAutomation(.birthday, isEnabled: true)
-        #expect(sent.last?.body == ["locationId": "loc-2", "automationType": "birthday", "isEnabled": true,
-                                    "timingHours": 7, "validDays": 21, "subjectLine": "Hi", "rewardText": "Cake"])
+    private static let savedBirthday = #"{"automation":{"id":"a","automation_type":"birthday","is_enabled":true,"timing_hours":7,"valid_days":21,"subject_line":"Hi","reward_text":"Cake"}}"#
+
+    @Test func aSwitchSendsNothingButItself() async throws {
+        reply { _ in (200, Self.savedBirthday) }
+        let saved = try await api.switchAutomation(.birthday, on: true)
+        #expect(sent.count == 1) // the server keeps the rest: nothing is read first
+        #expect(sent.last?.method == "PUT")
+        #expect(sent.last?.body == ["locationId": "loc-2", "automationType": "birthday", "isEnabled": true])
+        #expect(saved.isEnabled && saved.rewardText == "Cake" && saved.timingHours == 7)
     }
 
-    @Test func toggleSavesNothingWhenSettingsCannotBeRead() async {
-        reply { _ in (500, "{}") }
-        await #expect(throws: APIError.self) { try await api.toggleAutomation(.birthday, isEnabled: true) }
-        #expect(!sent.contains { $0.method == "PUT" })
+    @Test func switchingOnWithoutARewardShowsTheServersReason() async {
+        reply { _ in (422, #"{"error":"Set a reward first.","code":"reward_required"}"#) }
+        let error = await #expect(throws: APIError.self) { _ = try await api.switchAutomation(.welcome, on: true) }
+        #expect(error?.statusCode == 422)
+        #expect(error?.localizedDescription == "Set a reward first.")
+    }
+
+    @Test func onlyAnEmailWithItsRewardCanBeSwitchedOn() async throws {
+        reply { _ in (200, #"{"automations":[{"automation_type":"birthday","is_enabled":false,"timing_hours":5,"valid_days":30,"subject_line":null,"reward_text":"Cake"},{"automation_type":"winback","is_enabled":true,"timing_hours":30,"valid_days":30,"subject_line":null,"reward_text":" "}],"managedByLinxwell":false}"#) }
+        let page = try await api.automations()
+        #expect(!page.canSwitch(.welcome)) // never saved: off, no reward
+        #expect(page.needsReward(.welcome) && !page.isOn(.welcome))
+        #expect(page.canSwitch(.birthday))
+        #expect(page.needsReward(.winback) && page.canSwitch(.winback)) // on already: it can be switched off
+        #expect(!page.needsReward(.review) && page.canSwitch(.review))
+        #expect(page.managedByLinxwell == false)
+    }
+
+    @Test func linxwellSendingTheEmailsIsRead() async throws {
+        reply { _ in (200, #"{"automations":[],"managedByLinxwell":true}"#) }
+        #expect(try await api.automations().managedByLinxwell == true)
+    }
+
+    @Test func savingSendsOnlyWhatChanged() async throws {
+        let row = LoyaltyAutomation(automationType: "birthday", isEnabled: true, timingHours: 7, validDays: 21, subjectLine: "Hi", rewardText: "Cake")
+        let saved = AutomationForm(.birthday, saved: row)
+        #expect(saved.changes(to: .birthday, since: saved) == AutomationUpdate(automationType: "birthday"))
+        var form = saved
+        form.subject = " "
+        form.validDays = 30
+        reply { _ in (200, Self.savedBirthday) }
+        _ = try await api.saveAutomation(form.changes(to: .birthday, since: saved))
+        #expect(sent.last?.body == ["locationId": "loc-2", "automationType": "birthday", "subjectLine": "", "validDays": 30])
+    }
+
+    @Test func aTestCarriesWhatIsNotSavedYet() async throws {
+        let saved = AutomationForm(.welcome, saved: nil)
+        var form = saved
+        form.reward = "£5 off"
+        form.timing = 48
+        try await api.sendAutomationTest(form.changes(to: .welcome, since: saved))
+        #expect(sent.last?.path == "/api/loyalty/send-preview-email")
+        #expect(sent.last?.body == ["locationId": "loc-2", "automationType": "welcome", "rewardText": "£5 off"])
+    }
+
+    @Test func theStandardSubjectIsNotTheOwners() {
+        let row = LoyaltyAutomation(automationType: "welcome", isEnabled: false, subjectLine: "Welcome to {business}")
+        #expect(AutomationForm(.welcome, saved: row).subject.isEmpty)
+        #expect(AutomationForm(.review, saved: nil).subject.isEmpty)
+    }
+
+    @Test func correctedTextsWinInEveryLanguage() {
+        #expect(t("tapMobile.reviews.howItWorksStep1Title") == "Shown After Every Feedback")
+        for (key, value) in L10n.correctedTexts {
+            #expect(!value.contains("positive feedback") && !value.contains("translated"), "\(key)")
+        }
     }
 
     /// Turned off, with a discount and an extra reward.

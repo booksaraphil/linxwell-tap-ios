@@ -270,7 +270,6 @@ enum AutomationType: String, CaseIterable, Codable, Hashable {
     var timingLabelKey: String? { self == .review ? nil : "tapMobile.automationDetail.\(rawValue).timingLabel" }
     var howItWorksKey: String { "tapMobile.automationDetail.\(rawValue).howItWorks" }
     var hasReward: Bool { self != .review }
-    var hasValidDays: Bool { self == .welcome || self == .birthday }
 
     var timingDefault: Int {
         switch self {
@@ -289,48 +288,98 @@ enum AutomationType: String, CaseIterable, Codable, Hashable {
         }
     }
 
+    /// The subject the server uses when none is saved.
     var defaultSubject: String {
         switch self {
         case .welcome: "Welcome to {business}"
         case .birthday: "A birthday treat from {business}"
         case .winback: "We\u{2019}ve missed you at {business}"
-        case .review: "Glad you enjoyed {business}"
+        case .review: "Would you review {business} on Google?"
         }
     }
 }
 
 struct LoyaltyAutomation: Decodable, Identifiable, Hashable {
-    var id: String
     var automationType: String
     var isEnabled: Bool
+    /// Hours for welcome, days for birthday and win-back, unused for review.
     var timingHours: Int?
     var validDays: Int?
     var subjectLine: String?
     var rewardText: String?
+
+    var id: String { automationType }
 }
 
-struct SaveAutomationBody: Encodable {
-    var automationType: String
-    var isEnabled: Bool
-    var timingHours: Int?
-    var validDays: Int?
-    var subjectLine: String?
-    var rewardText: String?
-}
+/// What `/api/loyalty/automations` answers. A type that isn't listed is off and has no reward.
+struct LoyaltyAutomations: Decodable, Hashable {
+    var automations: [LoyaltyAutomation]
+    /// The page belongs to a Linxwell salon: Linxwell sends these emails, so nothing can be switched here.
+    var managedByLinxwell: Bool?
 
-extension SaveAutomationBody {
-    /// Switches an automation on or off. The server resets every field left out, so the
-    /// saved wording and timing go along; one never saved gets its type's defaults.
-    init(_ type: AutomationType, saved: LoyaltyAutomation?, isEnabled: Bool) {
-        self.init(automationType: type.rawValue, isEnabled: isEnabled,
-                  timingHours: saved?.timingHours ?? type.timingDefault,
-                  validDays: saved?.validDays ?? type.validDaysDefault,
-                  subjectLine: saved?.subjectLine, rewardText: saved?.rewardText)
+    subscript(_ type: AutomationType) -> LoyaltyAutomation? {
+        automations.first { $0.automationType == type.rawValue }
+    }
+
+    func isOn(_ type: AutomationType) -> Bool { self[type]?.isEnabled ?? false }
+
+    /// The server refuses to switch on an email without the reward it gives.
+    func needsReward(_ type: AutomationType) -> Bool { type.hasReward && self[type]?.rewardText?.nilIfBlank == nil }
+
+    /// It can always be switched off.
+    func canSwitch(_ type: AutomationType) -> Bool { isOn(type) || !needsReward(type) }
+
+    mutating func replace(_ saved: LoyaltyAutomation) {
+        automations.removeAll { $0.automationType == saved.automationType }
+        automations.append(saved)
     }
 }
 
-/// Quick-pick reward texts shared by campaigns and automations.
-let rewardSuggestions = ["Free coffee", "20% off your next order", "Free pastry", "\u{00A3}1 coffee"]
+/// A change to one automation. The server keeps everything left out; an empty text clears it.
+struct AutomationUpdate: Encodable, Equatable {
+    var automationType: String
+    var isEnabled: Bool?
+    var rewardText: String?
+    var timingHours: Int?
+    var validDays: Int?
+    var subjectLine: String?
+}
+
+/// What the owner edits on an automation's screen. The switch isn't part of it: it saves at once.
+struct AutomationForm: Equatable {
+    static let rewardMax = 80
+    static let subjectMax = 200
+
+    var reward: String
+    var timing: Int
+    var validDays: Int
+    var subject: String
+
+    init(_ type: AutomationType, saved: LoyaltyAutomation?) {
+        reward = String((saved?.rewardText ?? "").prefix(Self.rewardMax))
+        timing = saved?.timingHours ?? type.timingDefault
+        validDays = saved?.validDays ?? type.validDaysDefault
+        // Older versions of the app saved the standard subject as if the owner had written it.
+        subject = saved?.subjectLine.flatMap { $0 == type.defaultSubject ? nil : $0 } ?? ""
+    }
+
+    /// Only what changed, so an edit made elsewhere meanwhile isn't undone.
+    func changes(to type: AutomationType, since old: AutomationForm) -> AutomationUpdate {
+        func changed(_ field: KeyPath<AutomationForm, String>) -> String? {
+            let value = self[keyPath: field].trimmed
+            return value == old[keyPath: field].trimmed ? nil : value
+        }
+        return AutomationUpdate(
+            automationType: type.rawValue, rewardText: type.hasReward ? changed(\.reward) : nil,
+            timingHours: timing == old.timing ? nil : timing, validDays: validDays == old.validDays ? nil : validDays,
+            subjectLine: changed(\.subject)
+        )
+    }
+}
+
+/// Quick-pick reward texts shared by campaigns and automations. They suit any kind of business.
+let rewardSuggestions = ["20% off your next visit", "\u{00A3}5 off", "\u{00A3}10 off", "A free treat"]
+let rewardPlaceholder = "e.g. \u{00A3}5 off your next visit"
 
 // MARK: - API
 
@@ -338,7 +387,7 @@ extension APIClient {
     private struct ProgrammeResponse: Decodable { let programme: LoyaltyProgramme? }
     private struct SegmentsResponse: Decodable { let segments: LoyaltySegments }
     private struct CampaignsResponse: Decodable { let campaigns: [LoyaltyCampaign] }
-    private struct AutomationsResponse: Decodable { let automations: [LoyaltyAutomation] }
+    private struct AutomationResponse: Decodable { let automation: LoyaltyAutomation }
     private struct ActivityResponse: Decodable { let activity: [LoyaltyActivity] }
     private struct ActiveBody: Encodable { let isActive: Bool }
     private struct StampBody: Encodable { let force: Bool }
@@ -348,7 +397,6 @@ extension APIClient {
     private struct RedeemResponse: Decodable { let status: String }
     private struct RemoveRewardBody: Encodable { let id: String; let confirm: Bool }
     private struct RemoveRewardRefusal: Decodable { let error: String; let members: Int? }
-    private struct PreviewEmailBody: Encodable { let automationType: String }
     private struct UploadResponse: Decodable { let url: String }
 
     private func inCurrentLocation<Body: Encodable>(_ body: Body) async throws -> LocationScoped<Body> {
@@ -460,23 +508,26 @@ extension APIClient {
         try await send("/api/loyalty/campaigns", method: .post, body: try await inCurrentLocation(body))
     }
 
-    func automations() async throws -> [LoyaltyAutomation] {
-        let response: AutomationsResponse = try await get("/api/loyalty/automations")
-        return response.automations
+    func automations() async throws -> LoyaltyAutomations {
+        try await get("/api/loyalty/automations")
     }
 
-    func toggleAutomation(_ type: AutomationType, isEnabled: Bool) async throws {
-        // Read first: the list on screen may be older than an edit made on the web.
-        let saved = try await automations().first { $0.automationType == type.rawValue }
-        try await saveAutomation(SaveAutomationBody(type, saved: saved, isEnabled: isEnabled))
+    /// Returns the automation as it's now saved.
+    func saveAutomation(_ update: AutomationUpdate) async throws -> LoyaltyAutomation {
+        let response: AutomationResponse = try await put("/api/loyalty/automations", body: try await inCurrentLocation(update))
+        return response.automation
     }
 
-    func saveAutomation(_ body: SaveAutomationBody) async throws {
-        try await send("/api/loyalty/automations", method: .put, body: try await inCurrentLocation(body))
+    func switchAutomation(_ type: AutomationType, on: Bool) async throws -> LoyaltyAutomation {
+        try await saveAutomation(AutomationUpdate(automationType: type.rawValue, isEnabled: on))
     }
 
-    func sendAutomationPreview(_ type: AutomationType) async throws {
-        try await send("/api/loyalty/send-preview-email", method: .post, body: PreviewEmailBody(automationType: type.rawValue))
+    /// Emails the owner's own account address. `update` carries what isn't saved yet.
+    func sendAutomationTest(_ update: AutomationUpdate) async throws {
+        var body = update
+        body.isEnabled = nil
+        body.timingHours = nil
+        try await send("/api/loyalty/send-preview-email", method: .post, body: try await inCurrentLocation(body))
     }
 
     /// Uploads a logo or cover via `/api/branding/upload` and returns its URL. The card's logo is a PNG: a JPEG

@@ -47,6 +47,7 @@ enum L10n {
     }()
 
     static func lookup(_ key: String) -> String {
+        if let corrected = correctedTexts[key] { return corrected }
         let value = Bundle.main.localizedString(forKey: key, value: missing, table: nil)
         if value != missing { return value }
         if let english = englishBundle?.localizedString(forKey: key, value: missing, table: nil),

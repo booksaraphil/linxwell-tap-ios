@@ -443,6 +443,10 @@ struct FeedbackDetailView: View {
                 }
                 .accessibilityLabel(t("tapMobile.feedbackDetail.phoneA11y", ["phone": phone]))
             }
+            if item.wantsContact != true {
+                Text(t("tapMobile.feedbackDetail.noReplyAsked", default: "They didn\u{2019}t ask for a reply."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .font(.subheadline)
         .padding(16)
